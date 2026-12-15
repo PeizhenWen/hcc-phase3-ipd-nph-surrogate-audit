@@ -1,0 +1,12 @@
+scorecard_id,trial,nct,agent,control,phase,evaluated_outcome,forms_v2,score_v2,curative_score_v2,substantial_benefit,fda_approval,ema_approval,ema_minus_fda_days
+419,HIMALAYA,NCT03298451,Durvalumab,Sorafenib,Phase III,OS,Form 2c,4,,True,None,EMA (CHMP) October 2023. EC decision December 2023,
+358,HIMALAYA,NCT03298451,Tremelimumab + Durvalumab,Sorafenib,Phase III,OS,"Form 2a, Form 1a",5,A,True,FDA approval October 2022,EMA (CHMP) December 2022. EC approval April 2023,182.0
+328,SHARP,NCT00105443,Sorafenib,Placebo,Phase III,OS,Form 2a,3,,False,FDA approval November 2007,EMA Orphan designation September 2007. Updated EMA (EPAR) November 2017,
+116,RESORCE,NCT01774344,Regorafenib,Placebo + erlotinib,Phase III,OS,Form 2a,3,,False,FDA approval April 2017,EMA (CHMP) June 2017. EC decision August 2017,122.0
+251,CheckMate 040,NCT01658878,Ipilimumab + nivolumab,Single arm,Phase I/II,ORR,Form 3,3,,False,FDA approval March 2020,None,
+531,CheckMate 9DW,NCT04039607,Ipilimumab + nivolumab,Sorafenib or lenvatinib,Phase III,OS,Form 2a,3,,False,FDA approval April 2025,"EMA (CHMP) positive recommendations on new therapeutic indications, January 2025. EC decision March 2025",-31.0
+114,REFLECT,NCT01761266,Lenvatinib,Sorafenib,Phase III,OS,Form 2c,NEB,,False,FDA approval August 2018,EMA (CHMP) June 2018. EC decision August 2018,0.0
+140,REACH-2,NCT02435433,Ramucirumab,Placebo,Phase III,OS,Form 2a,1,,False,FDA approval May 2019,EMA (CHMP) June 2019. EC decision August 2019,92.0
+115,CELESTIAL,NCT01908426,Cabozantinib,Placebo,Phase III,OS,Form 2a,3,,False,FDA approval January 2019,EMA (CHMP) September 2018. EC decision November 2018,-61.0
+473,KEYNOTE-394,NCT03062358,Pembrolizumab,Placebo,Phase III,OS,Form 2a,2,,False,FDA approval November 2018,None,
+215,IMbrave150,NCT03434379,Atezolizumab + Bevacizumab,Sorafenib,Phase III,OS,Form 2a,5,,True,FDA approval May 2020,EMA (CHMP) September 2020. EC decision February 2021,276.0

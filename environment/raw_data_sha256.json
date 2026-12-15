@@ -1,0 +1,115 @@
+{
+  "topic_id": "study",
+  "article_folder": "Study \u809d\u764cIII\u671f\u8bd5\u9a8c\u91cd\u6784IPD\u975e\u6bd4\u4f8b\u98ce\u9669\u4e0e\u66ff\u4ee3\u7ec8\u70b9\u5931\u6548",
+  "generated_utc": "2026-12-11T15:48:57Z",
+  "file_count": 21,
+  "total_bytes": 8335938,
+  "total_mb": 8.336,
+  "files": [
+    {
+      "relative_path": "literature/pmc_oa/pmc_oa_etiology_hits.txt",
+      "bytes": 19515,
+      "sha256": "cbd8eda60cf1ddbdf759d262c20c36b2be741cbca44ed225f08c0621cb260e38"
+    },
+    {
+      "relative_path": "literature/pmc_oa/pmc_oa_hcc_etiology_fulltexts.xml.gz",
+      "bytes": 920258,
+      "sha256": "37c2892f41a2e24414614385068d395d3797ae441672afd19a700c37334c3a77"
+    },
+    {
+      "relative_path": "literature/pmc_oa/pmc_oa_manifest.json",
+      "bytes": 6793,
+      "sha256": "264173ad4197fa0d36239811f2307e7cf54835593a3f3b7d084bf896a8e38c3e"
+    },
+    {
+      "relative_path": "literature/pubmed_extra_abstracts.xml.gz",
+      "bytes": 111125,
+      "sha256": "db337b3a8654c05a6e98a0af3e898484fe767b1424ead4e3a939c9a6839e3fc3"
+    },
+    {
+      "relative_path": "literature/pubmed_extra_queries.json",
+      "bytes": 772,
+      "sha256": "6f256c982982e16842afa409b4399ce8a624a543e34b265e673f185ac7720643"
+    },
+    {
+      "relative_path": "literature/pubmed_trial_abstracts.xml.gz",
+      "bytes": 500523,
+      "sha256": "5c21ec7cce00387b40aa3dafffc76482e5af8b2ba04bbe9deeb1cd20e8af34d7"
+    },
+    {
+      "relative_path": "literature/pubmed_trial_queries.json",
+      "bytes": 4946,
+      "sha256": "5be5117ec5b29385c78c658115fc781d868de333217b0b1811e220cacb5bf935"
+    },
+    {
+      "relative_path": "primary/ctgov_21_landmark_hcc_rcts.json.gz",
+      "bytes": 362720,
+      "sha256": "2f56fcbcd71a7d41486cf69213333435d0d0ba61baba00207cc2b44901dc4730"
+    },
+    {
+      "relative_path": "primary/ctgov_21_landmark_summary.csv",
+      "bytes": 3278,
+      "sha256": "7805ddbc62e3f1426d6cae9d0096d07ef8c58d05f567f1336258def0a4c7d1ac"
+    },
+    {
+      "relative_path": "primary/ctgov_hcc_phase3_catalog.csv",
+      "bytes": 63490,
+      "sha256": "8e09f9b8376dd601f6b4b84bd23216fc2b9a4a2b5769a12b260822e3992dc534"
+    },
+    {
+      "relative_path": "primary/ctgov_hcc_phase3_catalog.json.gz",
+      "bytes": 1861895,
+      "sha256": "a182d25c057031f67268f9e537247d6d17c7fdeff3a5a9ad9050f26701f9ad9a"
+    },
+    {
+      "relative_path": "primary/ctgov_storm_NCT00692770.json",
+      "bytes": 151161,
+      "sha256": "9bfccf333c0a8110346739e720ab43861026bf70aae5cf3d7080290720e672d2"
+    },
+    {
+      "relative_path": "validation/ctgov_participant_flow_dropouts.csv",
+      "bytes": 11112,
+      "sha256": "482b59ec9e2074eebad656814ea8ac0d9227d401edd69019ad7fc79f70f544f9"
+    },
+    {
+      "relative_path": "validation/ema_epar_medicines_report.json.gz",
+      "bytes": 677491,
+      "sha256": "2261c215cb299f509862537a1636b545a25898a8b838bdc6982694f02e49b2c5"
+    },
+    {
+      "relative_path": "validation/ema_epar_medicines_report.xlsx",
+      "bytes": 907892,
+      "sha256": "9ab2d755da3f181e37e1fae26d575d748d4c5452513f987e401a10218b19e866"
+    },
+    {
+      "relative_path": "validation/ema_epar_post_auth_report.json.gz",
+      "bytes": 15052,
+      "sha256": "7395ea220f8a7ec0a3ad93973fdfd01541165e9bd485619b2fc41d06c545b3b5"
+    },
+    {
+      "relative_path": "validation/esmo_mcbs_scorecards_official.json",
+      "bytes": 1310971,
+      "sha256": "335c266db4d10d4c6661a0c1713f9f08fc65874d08915f7e10146644291c5230"
+    },
+    {
+      "relative_path": "validation/openfda_drugsfda_hcc_agents_full.json.gz",
+      "bytes": 31195,
+      "sha256": "d22617a31b5487c10d8a232ff5ff9f424953f7b11d982b5831cedad01c2a1327"
+    },
+    {
+      "relative_path": "validation/openfda_drugsfda_hcc_approvals.json",
+      "bytes": 2499,
+      "sha256": "6e06585739d6100e2892130d6ef39653af517aa78c5ffb247803b9ba2f10c3d3"
+    },
+    {
+      "relative_path": "validation/openfda_labels_hcc_agents.json.gz",
+      "bytes": 1370628,
+      "sha256": "529e8988ca6d15ccd3da45326c661ba8d1710a63f660868c6a90dcbab5785632"
+    },
+    {
+      "relative_path": "validation/pubmed_pivotal_hcc_rcts.json",
+      "bytes": 2622,
+      "sha256": "06e97544fa7dd18916e6ba58b9789c84ba90690b909a515d276a15092fab74a8"
+    }
+  ]
+}
