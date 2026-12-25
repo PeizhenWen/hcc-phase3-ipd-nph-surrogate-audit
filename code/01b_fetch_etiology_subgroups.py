@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Study - fetch verifiable etiology-subgroup (viral vs non-viral) HRs for ICI-based HCC phase III RCTs.
+"""Article 13 - fetch verifiable etiology-subgroup (viral vs non-viral) HRs for ICI-based HCC phase III RCTs.
 
 Public sources only:
   * Europe PMC REST (core metadata + open-access fullTextXML)
@@ -28,7 +28,7 @@ OUT = WORK / "01_raw_data" / "literature" / "europepmc"
 OUT.mkdir(parents=True, exist_ok=True)
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
-UA = {"User-Agent": "Study-meta-epidemiology/1.0 (academic research; contact local)"}
+UA = {"User-Agent": "Article13-meta-epidemiology/1.0 (academic research; contact local)"}
 
 TARGETS = {
     "IMbrave150": ("1L", ["32402160", "34902530"]),

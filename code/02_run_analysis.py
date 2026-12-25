@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Stage 1 Deterministic Quantitative Analysis Pipeline — Study
+Stage 1 Deterministic Quantitative Analysis Pipeline — Article 13 (H02)
 =======================================================================
 Executes ALL 3 core modules purely from frozen public data in _WORK/01_raw_data/:
   - Module 1: Setting-specific surrogate-to-OS divergence (4 HCC settings: Adjuvant,
@@ -73,7 +73,7 @@ def refresh_manifest():
                 "sha256": sha256_file(p),
             })
     manifest = {
-        "topic_id": "study",
+        "topic_id": "H02",
         "article_folder": ROOT.name,
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "file_count": len(files),
@@ -852,7 +852,7 @@ def extract_registry_paired_hr(s):
 # MAIN PIPELINE
 # ==============================================================================
 def main():
-    print("=== Study Complete Quantitative Meta-Epidemiology Pipeline ===")
+    print("=== Article 13 (H02) Complete Quantitative Meta-Epidemiology Pipeline ===")
     manifest = refresh_manifest()
     print(f"Manifest refreshed: {manifest['file_count']} raw files ({manifest['total_mb']:.3f} MB)")
 
@@ -1874,7 +1874,7 @@ def main():
     # FREEZE MASTER JSON + ALL MAIN & SUPPLEMENTARY CSV TABLES
     # ==========================================================================
     master = {
-        "topic_id": "study",
+        "topic_id": "H02",
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "seed": 20261211,
         "cohort_architecture": cohort_summary,

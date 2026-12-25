@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fast NCBI PMC Open-Access XML fetcher for Study.
+"""Fast NCBI PMC Open-Access XML fetcher for Article 13 (H02).
 Uses NCBI E-utilities (elink + esearch db=pmc + batch efetch db=pmc) to download
 open-access full-text XML for HCC Phase III trials & etiology subgroup meta-analyses,
 saving raw XML to _WORK/01_raw_data/literature/pmc_oa/ and scanning tables/text for
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "_WORK" / "01_raw_data" / "literature" / "pmc_oa"
 OUT.mkdir(parents=True, exist_ok=True)
 
-UA = {"User-Agent": "Mozilla/5.0 (study-Academic-Research)"}
+UA = {"User-Agent": "Mozilla/5.0 (H02-Academic-Research)"}
 
 
 def fetch(url: str, timeout: int = 30) -> bytes:

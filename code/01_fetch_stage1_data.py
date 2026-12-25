@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 1 public-data acquisition for Study.
+"""Stage 1 public-data acquisition for Article 13 (H02).
 
 Downloads (all instant-open, sanctioned endpoints only):
 1. EU EMA EPAR medicines report (JSON + XLSX) and post-authorisation report (JSON).
@@ -28,7 +28,7 @@ LIT = RAW / "literature"
 for d in (PRI, VAL, LIT):
     d.mkdir(parents=True, exist_ok=True)
 
-UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (study academic research)"}
+UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (H02 academic research)"}
 
 
 def fetch(url: str, timeout: int = 120, retries: int = 3) -> bytes:
@@ -196,7 +196,7 @@ def main():
         if p.is_file() and p.name not in ("DATA_MANIFEST.json", "SHA256SUMS.txt") and not p.name.startswith("."):
             files.append({"relative_path": str(p.relative_to(RAW)), "bytes": p.stat().st_size, "sha256": sha256(p)})
     (RAW / "DATA_MANIFEST.json").write_text(json.dumps({
-        "topic_id": "study", "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "topic_id": "H02", "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "file_count": len(files), "total_mb": round(sum(f["bytes"] for f in files) / 1e6, 3), "files": files,
         "sources": {
             "ctgov": "https://clinicaltrials.gov/api/v2/studies",

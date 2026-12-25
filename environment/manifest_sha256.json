@@ -1,0 +1,106 @@
+{
+  "code/01_fetch_stage1_data.py": {
+    "bytes": 10929,
+    "sha256": "b65e58ca897135ebd8a10aee43c71731d6e03c4bc97e7be665336b52e49b62d3"
+  },
+  "code/01b_fetch_etiology_subgroups.py": {
+    "bytes": 12631,
+    "sha256": "b3d5e16539d980e3f2f1d2efd661e6cda82e5e57974789dac3a7a3e8386075fe"
+  },
+  "code/01b_fetch_pmc_etiology_oa.py": {
+    "bytes": 7113,
+    "sha256": "c860ad66ab65a03e735a359ec7d0acd2678d6f4c9467178d987dd0f9dbf04799"
+  },
+  "code/02_run_analysis.py": {
+    "bytes": 118420,
+    "sha256": "ed92b3ebbf43221ac0af1f9f3d06f9184c9c70627e8029480a9003efc1ce44ce"
+  },
+  "code/02b_run_censoring_and_surrogacy_audit.py": {
+    "bytes": 62888,
+    "sha256": "1bdf99189fea6fa3e7fa086fa4e9cc6e6ea1dff19880c5d6c2c9684063ef96c4"
+  },
+  "code/02c_independent_verify_R453.R": {
+    "bytes": 15590,
+    "sha256": "a313415d238fe13c57d29472e0d7bad16869a69eb101a0fa649009c05db5eadb"
+  },
+  "code/02d_cross_verify_py_r.py": {
+    "bytes": 9866,
+    "sha256": "7dbaa60fe9a8b903eee2c3a7edfd4b189f9f5980f290ee0d8d23003d59daa52f"
+  },
+  "code/03_generate_figures.py": {
+    "bytes": 49207,
+    "sha256": "f0f5bf5c27bec4e735718829380964dd81cc56af6541a5004fc7449393064331"
+  },
+  "code/pubmed_utils.py": {
+    "bytes": 1433,
+    "sha256": "3bb1f6cb73e919901551567ce446d322cd16d0ea3c45a617409546e536b74c09"
+  },
+  "code/trial_registry.py": {
+    "bytes": 21222,
+    "sha256": "1382b7743bb881a7328f44f31c9f413cf5da11bf1f1d6dff2fe0816d17d17abe"
+  },
+  "results/all_28_paired_fullprec.csv": {
+    "bytes": 7742,
+    "sha256": "bb34e10329958ea744834c725a3882c6d0459eaec665fae6a43e213a8227069b"
+  },
+  "results/all_paired_hr_hcc_rcts.csv": {
+    "bytes": 6650,
+    "sha256": "b3075f8b1ca1c7ae76c4766107fa67ecb3da778d244425eb7aa98da84b9b9fa5"
+  },
+  "results/ctgov_phase3_hcc_flow_mapped.csv": {
+    "bytes": 8620,
+    "sha256": "ae9e2514bd1fb3d28b6a15e6315ce76cc24fd08382c2aaf9d41d5bda72be79aa"
+  },
+  "results/esmo_mcbs_hcc_scorecards.csv": {
+    "bytes": 1926,
+    "sha256": "265f5e179fff722c2fb7002f6c3fb4d35f43c977ddecb3149a48eab1a1ca7289"
+  },
+  "results/etiology_fullprec.csv": {
+    "bytes": 2608,
+    "sha256": "3f00ce4f7d0526f06d6245ad6b74b4363e0745532d4a0021e4b67bb7529c4ecc"
+  },
+  "results/etiology_viral_vs_nonviral.csv": {
+    "bytes": 1709,
+    "sha256": "abca9a86d30b6a45bf77cbfef33d281e1c0b414667a7bb02e8225251a1e90250"
+  },
+  "results/landmark_20_hcc_rcts.csv": {
+    "bytes": 4971,
+    "sha256": "d4f99a3d5835408655ce70eaa0cebd0db90d68df09215f120699a3723ac02b56"
+  },
+  "results/master_results.json": {
+    "bytes": 102133,
+    "sha256": "31fec1c89d56c9c7fb251073ac8e7d86f9e5d530bff6472802c4327844c4d218"
+  },
+  "results/mrecist_orr_fullprec.csv": {
+    "bytes": 780,
+    "sha256": "885f63ec1067fc21d3157d4a53746ba5b48a2392aa457f929681b2f59f123e9b"
+  },
+  "results/mrecist_pfs_fullprec.csv": {
+    "bytes": 1255,
+    "sha256": "61d6f4d9bf2c2d871d45277e6326d9cf93f3aef5286cd990607547745f53ac41"
+  },
+  "results/participant_flow_fullprec.csv": {
+    "bytes": 6835,
+    "sha256": "059e0cd16fe55fe2b04f7cd305045036c08da1033f53c3a7a784e2079daffa34"
+  },
+  "results/python_fullprec_raw.json": {
+    "bytes": 96735,
+    "sha256": "1411eb26db2d5104cea55230f29b79c04602311438e7cd37df1dc418b6202833"
+  },
+  "results/r453_independent_verify.json": {
+    "bytes": 45749,
+    "sha256": "375575fd0ce4b9e9ab73ccb7b055771c4d7a290f2bbcf2c8b94b99d5425bf722"
+  },
+  "results/stats_ledger.json": {
+    "bytes": 6004,
+    "sha256": "bdb6f44aa0efe1aa74265070b5022516dcc855fb77a8ff16ddb7b4424c03a578"
+  },
+  "results/tipping_point_fullprec.csv": {
+    "bytes": 7491,
+    "sha256": "6f9218e89f0eade7975c5538ad6bc020ec5171cb438a579b371d54381611cbfb"
+  },
+  "results/tipping_point_hcc_trials.csv": {
+    "bytes": 3591,
+    "sha256": "cd96bfdb4b7c84c75f8d3edf7391bb9550f56d4ec314a73c6f0539cc65c9a052"
+  }
+}

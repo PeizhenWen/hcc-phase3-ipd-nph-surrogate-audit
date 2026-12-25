@@ -1,4 +1,4 @@
-"""Curated, source-verifiable effect-size registry for Study.
+"""Curated, source-verifiable effect-size registry for Article 13 (H02).
 
 Every record below is verified programmatically by 02_run_analysis.py against the frozen raw
 files in _WORK/01_raw_data/:

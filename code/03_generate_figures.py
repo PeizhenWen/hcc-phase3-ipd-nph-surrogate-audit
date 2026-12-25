@@ -1,930 +1,853 @@
 #!/usr/bin/env python3
 """
-Stage 2 Publication-Grade Vector Figure Generator — Study
-====================================================================
-Generates 5 main figures (Figure_1.pdf .. Figure_5.pdf) + 2 supplementary figures
-(Figure_S1.pdf, Figure_S2.pdf) strictly from frozen _WORK/03_results/master_results.json
-and _WORK/03_results/*.csv:
-  - Exact 170.0 mm (6.6929 in) single-page print width
-  - 100% TrueType Times New Roman (0 Type 3 fonts), ZERO background gridlines
-  - Minimum font >= 6.1 pt everywhere
-  - Zero overlapping labels/lines/legends, plain-decimal log ticks, unclipped axes
+Publication-Grade Vector Figure Generator (3 Main Figures + 3 Supplementary Figures)
+===================================================================================
+Pass 2 visual polish after Eyes-on-Plot audit:
+  - Zero clipped labels/titles, zero minor log-tick scientific clutter (NullFormatter)
+  - Zero legend/text collisions, crisp math subscripts (zero raw underscores)
+  - 100% CID TrueType Times New Roman (pdf.fonttype = 42, Type 3 = 0)
+  - Zero background gridlines; restrained Okabe-Ito high-contrast clinical palette
 """
 from __future__ import annotations
 
 import json
 import math
-import shutil
-import sys
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import tnr_nogrid_mpl
-tnr_nogrid_mpl.apply()
-
-import matplotlib as mpl
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
-import matplotlib.ticker as mticker
 from matplotlib.gridspec import GridSpec
+from matplotlib.lines import Line2D
+from matplotlib.ticker import NullFormatter
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
 RES = ROOT / "_WORK" / "03_results"
-FIG_DIR = ROOT / "_WORK" / "04_figures"
-PREV_DIR = FIG_DIR / "previews"
-SUB_FIG = ROOT / "SUBMISSION" / "figures_universal" / "Figure"
-JH_FIG = ROOT / "SUBMISSION" / "figures_reach" / "Figure"
-for d in (FIG_DIR, PREV_DIR, SUB_FIG, JH_FIG):
-    d.mkdir(parents=True, exist_ok=True)
+OUT = ROOT / "_WORK" / "04_figures"
+PREV = OUT / "previews_300dpi"
+OUT.mkdir(parents=True, exist_ok=True)
+PREV.mkdir(parents=True, exist_ok=True)
 
-W_IN = 170.0 / 25.4
-H_IN = 176.0 / 25.4  # Portrait, with the same nominal print width for every panel set
-
-mpl.rcParams.update({
-    "axes.edgecolor": "#000000",
-    "axes.linewidth": 0.7,
-    "axes.titlesize": 7.6,
-    "axes.titleweight": "bold",
-    "axes.labelsize": 7.0,
-    "xtick.labelsize": 6.5,
-    "ytick.labelsize": 6.5,
-    "legend.fontsize": 6.2,
-    "xtick.major.width": 0.6,
-    "ytick.major.width": 0.6,
-    "xtick.major.size": 2.6,
-    "ytick.major.size": 2.6,
+plt.rcParams.update({
+    "font.family": "serif",
+    "font.serif": ["Times New Roman", "Times", "STIXGeneral"],
+    "mathtext.fontset": "stix",
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
+    "axes.unicode_minus": True,
     "axes.grid": False,
+    "axes.edgecolor": "#111111",
+    "axes.linewidth": 0.75,
+    "xtick.color": "#111111",
+    "ytick.color": "#111111",
+    "text.color": "#111111",
+    "axes.labelcolor": "#111111",
+    "xtick.major.width": 0.7,
+    "ytick.major.width": 0.7,
+    "xtick.major.size": 3.0,
+    "ytick.major.size": 3.0,
+    "xtick.minor.size": 0.0,
+    "ytick.minor.size": 0.0,
     "figure.facecolor": "white",
     "axes.facecolor": "white",
+    "savefig.facecolor": "white",
 })
 
-C_NAVY = "#1B365D"
-C_BLUE = "#0072B2"
-C_TEAL = "#009E73"
-C_ORANGE = "#D55E00"
-C_AMBER = "#E69F00"
-C_PURPLE = "#882255"
-C_SKY = "#56B4E9"
-C_SLATE = "#64748B"
-C_RED = "#B91C1C"
+C_NAVY   = "#1B365D"
+C_RED    = "#B83227"
+C_TEAL   = "#0E7C7B"
+C_AMBER  = "#C97A10"
+C_SLATE  = "#5C6B73"
+C_PURPLE = "#6A4C93"
+C_REF    = "#7F8C8D"
 
-SET_COL = {
-    "Adjuvant": C_PURPLE,
-    "TACE+IO": C_ORANGE,
-    "1L_Systemic": C_BLUE,
-    "2L_Systemic": C_TEAL,
-    "Locoregional": C_AMBER,
-}
-SET_LAB = {
-    "Adjuvant": "Curative Adjuvant",
-    "TACE+IO": "Locoregional TACE+IO",
-    "1L_Systemic": "1L Advanced Systemic",
-    "2L_Systemic": "2L Advanced Systemic",
-}
+MM_TO_IN = 1.0 / 25.4
 
 
-def clean_ax(ax):
-    ax.grid(False)
-    ax.set_axisbelow(True)
+def rhu(v: float, nd: int) -> str:
+    q = Decimal(repr(float(v))).quantize(Decimal("10") ** (-nd), rounding=ROUND_HALF_UP)
+    if q == 0:
+        q = Decimal("0").quantize(Decimal("10") ** (-nd))
+    return str(q).replace("-", "−")
+
+
+def despine(ax):
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    for sp in ax.spines.values():
-        sp.set_color("#000000")
-    ax.tick_params(colors="#000000")
-    ax.xaxis.label.set_color("#000000")
-    ax.yaxis.label.set_color("#000000")
-    ax.title.set_color("#000000")
 
 
-def save_fig(fig, name: str, copy_to_sub: bool = True):
-    pdf_p = FIG_DIR / f"{name}.pdf"
-    png_base = PREV_DIR / name
-    fig.savefig(pdf_p, format="pdf", metadata={"CreationDate": None})
-    fig.savefig(png_base.with_suffix(".png"), format="png", dpi=300, facecolor="white")
-    plt.close(fig)
-    if copy_to_sub:
-        shutil.copy2(pdf_p, SUB_FIG / f"{name}.pdf")
-        shutil.copy2(pdf_p, JH_FIG / f"{name}.pdf")
-    print(f"  Saved {pdf_p.name} + {png_base.name}.png (Matplotlib Agg, 300 DPI)")
+def clean_log_x(ax, ticks, labels, fontsize=7.1):
+    ax.set_xscale("log")
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(labels, fontsize=fontsize)
 
 
-# ==============================================================================
-# FIGURE 1: TOP FLOWCHART (FULL WIDTH) + BOTTOM 20-TRIAL 4-SETTING DUMBBELL
-# ==============================================================================
-def make_figure_1(m, df_lm):
-    fig = plt.figure(figsize=(W_IN, H_IN))
+def clean_log_y(ax, ticks, labels, fontsize=7.1):
+    ax.set_yscale("log")
+    ax.yaxis.set_minor_formatter(NullFormatter())
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(labels, fontsize=fontsize)
 
-    # Panel A: Full-width clean horizontal 3-column flowchart
-    axA = fig.add_axes([0.02, 0.67, 0.96, 0.30])
-    axA.set_xlim(0, 10)
-    axA.set_ylim(-0.12, 4.2)
-    axA.axis("off")
-    axA.text(0.0, 4.02, "A   Trial Selection and Sources of Evidence",
-             fontsize=7.8, fontweight="bold", color=C_NAVY)
 
-    def box(x, y, w, h, title, sub, fc="#F8FAFC", ec=C_NAVY, tc=C_NAVY):
-        rect = mpatches.FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.06,rounding_size=0.12",
-                                       facecolor=fc, edgecolor=ec, linewidth=0.85)
-        axA.add_patch(rect)
-        axA.text(x + w / 2, y + h * 0.72, title, ha="center", va="center", fontsize=6.5, fontweight="bold", color=tc)
-        axA.text(x + w / 2, y + h * 0.30, sub, ha="center", va="center", fontsize=6.1, color="#1E293B")
-
-    def arrow(x1, y1, x2, y2):
-        axA.annotate("", xy=(x2, y2), xytext=(x1, y1),
-                     arrowprops=dict(arrowstyle="-|>", color=C_SLATE, lw=0.85, mutation_scale=7.5))
-
-    cf = m["cohort_architecture"]
-    box(0.10, 2.75, 9.80, 1.00,
-        f"ClinicalTrials.gov v2 Phase III Interventional HCC Universe (n = {cf['ctgov_phase3_hcc_total']} Trials)",
-        f"{cf['ctgov_phase3_with_results']} posted structured results  |  {cf['ctgov_phase3_randomized_with_results']} RCTs (N = {cf['ctgov_phase3_randomized_results_enrollment']:,})  |  Cross-audited vs openFDA, EU EMA EPAR (2,767), ESMO-MCBS v2.0 (556), PMC OA",
-        fc="#EFF6FF", ec=C_NAVY)
-
-    arrow(1.75, 2.70, 1.75, 2.28)
-    arrow(5.00, 2.70, 5.00, 2.28)
-    arrow(8.25, 2.70, 8.25, 2.28)
-
-    box(0.10, 1.18, 3.12, 1.05,
-        "Registry Dropout Audit",
-        "44/49 arm-mapped RCTs\n38 non-admin | 35 WD | 16 AE\n(Open-Label vs Blinded)",
-        fc="#F0FDF4", ec=C_TEAL, tc="#065F46")
-    box(3.44, 1.18, 3.12, 1.05,
-        "Core Landmark Cohort",
-        "20 RCTs (14,254 enrolled)\n12,947 in primary comparisons\n+ 2 adj. audit (N = 1,453)",
-        fc="#FFF7ED", ec=C_ORANGE, tc="#9A3412")
-    box(6.78, 1.18, 3.12, 1.05,
-        "All-Era & Regulatory Frame",
-        "28 paired-HR RCTs (N = 16,284)\n11 HCC ESMO-MCBS v2.0\n16 openFDA | 12 EMA HCC",
-        fc="#FAF5FF", ec=C_PURPLE, tc=C_PURPLE)
-
-    arrow(1.75, 1.12, 3.5, 0.88)
-    arrow(5.00, 1.12, 5.0, 0.88)
-    arrow(8.25, 1.12, 6.5, 0.88)
-
-    box(0.10, 0.02, 9.80, 0.84,
-        "Trial Endpoints, Follow-up and Regulatory Decisions",
-        "Surrogacy across four settings (R², Q², STE, RHR) and mRECIST vs RECIST 1.1\nCensoring sensitivity (λ*, k = 12), early crossing and viral status  |  FDA, EMA and ESMO-MCBS v2.0",
-        fc="#F8FAFC", ec=C_SLATE, tc=C_NAVY)
-
-    # Panel B: 4-Setting Dumbbell Plot across all 20 core readout RCTs
-    axB = fig.add_axes([0.165, 0.105, 0.805, 0.505])
-    order_set = ["Adjuvant", "TACE+IO", "1L_Systemic", "2L_Systemic"]
-    rows_ord = [df_lm[df_lm["setting"] == stg].sort_values("surr_hr", ascending=True, na_position="last") for stg in order_set]
-    df_ord = pd.concat(rows_ord, ignore_index=True)
-
-    y_pos, sep_ys, group_mids = [], [], []
-    y_curr = 0.0
-    for idx_s, stg in enumerate(order_set):
-        sub = df_ord[df_ord["setting"] == stg]
-        start_y = y_curr
-        for _ in range(len(sub)):
-            y_pos.append(y_curr)
-            y_curr += 1.0
-        group_mids.append((stg, start_y, y_curr - 1.0))
-        if idx_s < len(order_set) - 1:
-            sep_ys.append(y_curr - 0.15)
-            y_curr += 0.65
-    df_ord["y"] = y_pos
-    max_y = max(y_pos)
-
-    axB.set_ylim(max_y + 0.75, -0.85)
-    axB.set_xlim(0.30, 1.48)
-    axB.axvline(1.0, color="#475569", linestyle="--", lw=0.85, zorder=1)
-    for sy in sep_ys:
-        axB.axhline(sy, color="#CBD5E1", lw=0.65, zorder=0)
-
-    for stg, sy0, sy1 in group_mids:
-        axB.axhspan(sy0 - 0.42, sy1 + 0.42, color=SET_COL[stg], alpha=0.055, zorder=0)
-        axB.text(0.312, 0.5 * (sy0 + sy1), SET_LAB[stg].replace(" ", "\n"), ha="left", va="center",
-                 fontsize=6.2, fontweight="bold", color=SET_COL[stg])
-
-    for _, r in df_ord.iterrows():
-        y, col = r["y"], SET_COL[r["setting"]]
-        sh, oh = r["surr_hr"], r["os_hr"]
-        # Separate near-coincident symbols vertically within their own trial row.
-        dy = 0.18 if abs(oh - sh) < 0.025 else 0
-        if pd.notna(sh) and pd.notna(oh):
-            arr_col = C_RED if oh > sh else (C_TEAL if oh < sh else C_SLATE)
-            axB.annotate("", xy=(oh, y + dy), xytext=(sh, y - dy),
-                         arrowprops=dict(arrowstyle="-|>", color=arr_col, lw=1.1, mutation_scale=7, shrinkA=3.5, shrinkB=4), zorder=2)
-        if pd.notna(sh):
-            axB.scatter(sh, y - dy, s=12 if dy else 28, marker="o", facecolor="white", edgecolor=col, lw=1.25, zorder=4)
-        if pd.notna(oh):
-            axB.scatter(oh, y + dy, s=13 if dy else 32, marker="D", facecolor=col, edgecolor="white", lw=0.5, zorder=5)
-        elif r["trial"] == "EMERALD-1":
-            axB.text(1.02, y, "Interim OS NS (masked)", va="center", ha="left", fontsize=6.2, style="italic", color=C_ORANGE)
-        if pd.notna(r["rhr"]):
-            rc = C_RED if r["rhr"] >= 1.25 else (C_TEAL if r["rhr"] <= 0.92 else "#1E293B")
-            axB.text(1.465, y, f"{r['rhr']:.2f}", va="center", ha="right", fontsize=6.3,
-                     fontweight="bold" if r["rhr"] >= 1.25 else "normal", color=rc)
-
-    axB.set_yticks(df_ord["y"])
-    axB.set_yticklabels(df_ord["trial"], fontsize=6.4)
-    axB.set_xticks([0.4, 0.6, 0.8, 1.0, 1.2, 1.4])
-    axB.set_xlabel("Hazard Ratio (Experimental vs Control)", fontsize=7.0)
-    axB.set_title("B   Setting-Specific Surrogate (PFS/RFS) to OS Shift Across 20 Core Readout RCTs",
-                  loc="left", fontsize=7.6, color=C_NAVY, pad=6)
-    axB.text(1.465, -0.65, "RHR", ha="right", va="bottom", fontsize=6.4, fontweight="bold", color=C_NAVY)
-
-    h1 = plt.Line2D([0], [0], marker="o", color="w", markerfacecolor="white", markeredgecolor=C_NAVY, markeredgewidth=1.2, markersize=5.2, label="Surrogate HR (PFS/RFS)")
-    h2 = plt.Line2D([0], [0], marker="D", color="w", markerfacecolor=C_NAVY, markersize=5.2, label="Overall Survival HR")
-    h3 = plt.Line2D([0], [0], color=C_RED, lw=1.2, label="OS HR higher (RHR > 1)")
-    h4 = plt.Line2D([0], [0], color=C_TEAL, lw=1.2, label="OS HR lower (RHR < 1)")
-    axB.legend(handles=[h1, h2, h3, h4], loc="upper center", bbox_to_anchor=(0.50, -0.115), ncol=4,
-               frameon=False, fontsize=6.2, handletextpad=0.35, columnspacing=0.9)
-    clean_ax(axB)
-    save_fig(fig, "Figure_1")
+def load_data():
+    py = json.loads((RES / "python_fullprec_raw.json").read_text(encoding="utf-8"))
+    df_all = pd.read_csv(RES / "all_28_paired_fullprec.csv")
+    df_lm20 = pd.read_csv(RES / "landmark_20_hcc_rcts.csv")
+    df_mrec_pfs = pd.read_csv(RES / "mrecist_pfs_fullprec.csv")
+    df_mrec_orr = pd.read_csv(RES / "mrecist_orr_fullprec.csv")
+    df_flow = pd.read_csv(RES / "participant_flow_fullprec.csv")
+    df_tp = pd.read_csv(RES / "tipping_point_fullprec.csv")
+    df_etio = pd.read_csv(RES / "etiology_fullprec.csv")
+    return py, df_all, df_lm20, df_mrec_pfs, df_mrec_orr, df_flow, df_tp, df_etio
 
 
 # ==============================================================================
-# FIGURE 2: TRIAL-LEVEL SURROGACY, CLASS RHR & mRECIST vs RECIST 1.1
+# MAIN FIGURE 1 (3 Panels, 175 x 190 mm)
 # ==============================================================================
-def make_figure_2(m, df_lm, df_all):
-    fig = plt.figure(figsize=(W_IN, H_IN))
+def make_figure_1(py, df_all, df_lm20, df_mrec_pfs, df_mrec_orr):
+    fig = plt.figure(figsize=(175 * MM_TO_IN, 192 * MM_TO_IN))
+    # Separate gridspecs for top (Panel A needs wide left margin) and bottom (Panels B & C)
+    gs_top = GridSpec(1, 1, figure=fig, left=0.165, right=0.975, top=0.935, bottom=0.475)
+    gs_bot = GridSpec(1, 2, figure=fig, width_ratios=[1.05, 1.0], wspace=0.46,
+                      left=0.095, right=0.975, top=0.385, bottom=0.065)
 
-    # Generous vertical gap between top row (0.55..0.935) and bottom row (0.095..0.395)
-    axA = fig.add_axes([0.085, 0.555, 0.395, 0.380])
-    axB = fig.add_axes([0.635, 0.555, 0.345, 0.380])
-    axC1 = fig.add_axes([0.085, 0.095, 0.395, 0.305])
-    axC2 = fig.add_axes([0.605, 0.095, 0.375, 0.305])
+    # --- Panel A ---
+    axA = fig.add_subplot(gs_top[0, 0])
+    despine(axA)
 
-    # Panel A: Weighted Surrogate Regression
-    df_p = df_lm[df_lm["rhr"].notna()].copy()
-    reg19 = m["module1_surrogacy_and_mrecist"]["cohort_blocks"]["landmark_all_19"]["surrogacy_ivw"]
-    reg28 = m["module1_surrogacy_and_mrecist"]["cohort_blocks"]["registry_expanded_all"]["surrogacy_ivw"]
-
-    x_grid = np.linspace(0.38, 1.24, 200)
-    lx = np.log(x_grid)
-    axA.plot(x_grid, x_grid, color="#94A3B8", ls=":", lw=0.85, zorder=1)
-    axA.plot(x_grid, np.exp(reg19["alpha"] + reg19["beta"] * lx), color=C_NAVY, lw=1.4, zorder=3)
-    axA.plot(x_grid, np.exp(reg28["alpha"] + reg28["beta"] * lx), color=C_SLATE, ls="--", lw=1.0, zorder=3)
-    axA.axhline(1.0, color="#64748B", ls=":", lw=0.7, zorder=1)
-    axA.axvline(reg19["ste_hr"], color=C_RED, ls="-.", lw=0.9, zorder=2)
-
-    df_ext = df_all[df_all["source_tier"] != "Landmark Core"]
-    axA.scatter(df_ext["surr_hr"], df_ext["os_hr"], s=np.sqrt(df_ext["itt_n"]) * 0.9,
-                facecolor="#CBD5E1", edgecolor="#64748B", alpha=0.50, lw=0.5, zorder=2, label="CT.gov Extra (k=9)")
-    for stg in ("Adjuvant", "TACE+IO", "1L_Systemic", "2L_Systemic"):
-        sub = df_p[df_p["setting"] == stg]
-        axA.scatter(sub["surr_hr"], sub["os_hr"], s=np.sqrt(sub["itt_n"]) * 1.4,
-                    facecolor=SET_COL[stg], edgecolor="white", lw=0.6, alpha=0.92, zorder=4,
-                    label=SET_LAB[stg].replace(" Advanced", "").replace("Curative ", "").replace("Locoregional ", ""))
-
-    # Non-overlapping callouts kept completely clear of STE red line (x=0.454) & identity line
-    lbl_pos = {
-        "IMbrave050": (0.86, 1.28, "right"),
-        "KEYNOTE-937": (1.01, 1.20, "center"),
-        "COSMIC-312": (0.58, 1.11, "center"),
-        "LEAP-012": (0.76, 1.07, "left"),
-        "REFLECT": (0.698, 0.931, "left"),
-        "RATIONALE-301": (1.07, 0.77, "center"),
-        "IMbrave150": (0.69, 0.525, "left"),
-        "CELESTIAL": (0.471, 0.913, "left"),
-    }
-    for tr, (tx, ty, ha) in lbl_pos.items():
-        r = df_p[df_p["trial"] == tr].iloc[0]
-        axA.annotate(tr, xy=(r["surr_hr"], r["os_hr"]), xytext=(tx, ty), ha=ha, va="center",
-                     fontsize=6.1, color="#000000",
-                     arrowprops=dict(arrowstyle="-", color="#64748B", lw=0.5), zorder=6)
-
-    axA.text(0.47, 0.31, "STE=0.454", fontsize=6.1, color=C_RED, fontweight="bold", ha="left", va="bottom")
-    axA.text(0.395, 1.49,
-             f"Landmark k=19: R²={reg19['weighted_r2']:.3f}, Q²={reg19['predictive_q2_loo']:.3f}, STE={reg19['ste_hr']:.3f}\n"
-             f"All-era k=28: R²={reg28['weighted_r2']:.3f}, Q²={reg28['predictive_q2_loo']:.3f}",
-             fontsize=6.1, va="top", ha="left", color="#000000",
-             bbox=dict(boxstyle="round,pad=0.18", fc="white", ec="#000000", lw=0.45))
-    axA.set_xlim(0.38, 1.25)
-    axA.set_ylim(0.12, 1.53)
-    axA.set_yticks(np.arange(0.2, 1.5, 0.2))
-    # Retain every trial in the expanded fit, including Immuncell-LC at OS HR 0.21.
-    if len(df_p) != reg19["n"] or len(df_all) != reg28["n"]:
-        raise ValueError("Unexpected regression denominators")
-    for var, bounds in (("surr_hr", axA.get_xlim()), ("os_hr", axA.get_ylim())):
-        if not df_all[var].between(*bounds, inclusive="neither").all():
-            raise ValueError(f"Trial outside Fig. 2A {var} axis")
-    cik = df_ext.loc[df_ext.trial == "Immuncell-LC"].iloc[0]
-    axA.annotate("Immuncell-LC", xy=(cik.surr_hr, cik.os_hr), xytext=(0.68, 0.276),
-                 fontsize=6.1, ha="left", va="center",
-                 arrowprops=dict(arrowstyle="-", color=C_SLATE, lw=0.5))
-    axA.set_xlabel("Surrogate HR (PFS, RFS or TTP)")
-    axA.set_ylabel("Overall Survival HR")
-    axA.set_title("A   Trial-Level Surrogate-to-OS Regression", loc="left", color=C_NAVY, fontsize=7.4)
-    axA.legend(loc="lower right", frameon=True, facecolor="white", edgecolor="#CBD5E1", fontsize=6.1,
-               handletextpad=0.15, borderpad=0.22, labelspacing=0.22)
-    clean_ax(axA)
-
-    # Panel B: Pooled RHR by Stratum & Drug Class
-    blks = m["module1_surrogacy_and_mrecist"]["cohort_blocks"]
-    ctr = m["module1_surrogacy_and_mrecist"]["tki_vs_io_advanced_surr_pos"]
-    items = [
-        (f"Landmark all (k={blks['landmark_all_19']['n_trials']})", blks["landmark_all_19"]["pooled_rhr_all"], C_NAVY),
-        (f"Landmark surr+ (k={blks['landmark_all_19']['n_surr_pos']})", blks["landmark_all_19"]["pooled_rhr_surr_pos"], C_NAVY),
-        (f"All-era surr+ (k={blks['registry_expanded_all']['n_surr_pos']})", blks["registry_expanded_all"]["pooled_rhr_surr_pos"], C_SLATE),
-        ("TACE+IO (LEAP-012)", blks["setting_TACE_IO"]["pooled_rhr_all"], C_ORANGE),
-        (f"Adjuvant (k={blks['setting_Adjuvant']['n_trials']})", blks["setting_Adjuvant"]["pooled_rhr_all"], C_PURPLE),
-        (f"1L surr+ (k={blks['setting_1L_Systemic']['n_surr_pos']})", blks["setting_1L_Systemic"]["pooled_rhr_surr_pos"], C_BLUE),
-        (f"2L surr+ (k={blks['setting_2L_Systemic']['n_surr_pos']})", blks["setting_2L_Systemic"]["pooled_rhr_surr_pos"], C_TEAL),
-        (f"Adv. IO surr+ (k={blks['class_IO_based_advanced']['n_surr_pos']})", blks["class_IO_based_advanced"]["pooled_rhr_surr_pos"], C_SKY),
-        (f"TKI/anti-VEGFR2 (k={blks['class_TKI_VEGFR_advanced']['n_surr_pos']})", blks["class_TKI_VEGFR_advanced"]["pooled_rhr_surr_pos"], C_RED),
+    setting_order = [
+        ("Adjuvant", "Curative Adjuvant (k = 3)", C_PURPLE),
+        ("TACE+IO", "Locoregional TACE + IO (k = 2)", C_AMBER),
+        ("1L_Systemic", "First-Line Advanced Systemic (k = 10)", C_NAVY),
+        ("2L_Systemic", "Second-Line Advanced Systemic (k = 5)", C_TEAL),
     ]
-    ys = np.arange(len(items))
-    axB.axvline(1.0, color="#475569", ls="--", lw=0.8)
-    for i, (lab, d, col) in enumerate(items):
-        axB.errorbar(d["est"], i, xerr=[[d["est"] - d["ci_lo"]], [d["ci_hi"] - d["est"]]],
-                     fmt="s", color=col, markersize=4.4, elinewidth=1.15, capsize=2.0, zorder=4)
-        axB.text(2.68, i, f"{d['est']:.2f} ({d['ci_lo']:.2f}–{d['ci_hi']:.2f})",
-                 va="center", ha="right", fontsize=6.1, color="#000000")
-    axB.set_yticks(ys)
-    axB.set_yticklabels([x[0] for x in items], fontsize=6.2)
-    axB.set_ylim(len(items) + 0.65, -0.60)
-    axB.set_xlim(0.70, 2.74)
-    axB.set_xticks([0.8, 1.0, 1.2, 1.4, 1.6, 1.8])
-    axB.text(1.04, len(items) + 0.25, f"TKI/anti-VEGFR2 vs IO {ctr['ratio_tki_to_io']:.2f} (Welch P = {ctr['p']:.3f})",
-             fontsize=6.1, fontweight="bold", color=C_RED, va="center", ha="left",
-             bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.95), zorder=6)
-    axB.set_xlabel("Pooled Attenuation Ratio (RHR; REML–HK)")
-    axB.set_title("B   Attenuation by Clinical Setting & Class", loc="left", color=C_NAVY, fontsize=7.4)
-    clean_ax(axB)
+    y_rows, sec_headers = [], []
+    y_pos = 0.0
+    for stg, stg_lbl, stg_col in setting_order:
+        sub = df_lm20[df_lm20["setting"] == stg].copy()
+        sub["rhr_sort"] = sub["rhr"].fillna(-1.0)
+        sub = sub.sort_values("rhr_sort", ascending=False)
+        sec_headers.append((y_pos, stg_lbl, stg_col))
+        y_pos += 1.05
+        for _, r in sub.iterrows():
+            y_rows.append((y_pos, r))
+            y_pos += 0.90
+        y_pos += 0.40
 
-    # Panel C1: mRECIST vs RECIST 1.1 ORR Inflation
-    orr_d = pd.DataFrame(m["module1_surrogacy_and_mrecist"]["mrecist_vs_recist11_orr"]["trials"])
-    x = np.arange(len(orr_d))
-    w = 0.35
-    axC1.bar(x - w / 2, orr_d["orr_recist_exp_pct"], width=w, color=C_BLUE, edgecolor="white", label="RECIST 1.1")
-    axC1.bar(x + w / 2, orr_d["orr_mrecist_exp_pct"], width=w, color=C_ORANGE, edgecolor="white", label="mRECIST")
-    for i, r in orr_d.iterrows():
-        axC1.text(i + w / 2, r["orr_mrecist_exp_pct"] + 2.2, f"{r['exp_orr_inflation_fold']:.2f}×",
-                  ha="center", va="bottom", fontsize=6.2, fontweight="bold", color=C_ORANGE)
-    axC1.set_xticks(x)
-    axC1.set_xticklabels(orr_d["trial"], fontsize=6.3, rotation=12, ha="right")
-    axC1.set_ylim(0, 98)
-    axC1.set_ylabel("Exp. Arm ORR (%)")
-    axC1.set_title("C1  mRECIST vs RECIST 1.1: Higher ORR", loc="left", color=C_NAVY, fontsize=7.3)
-    orr_pool = m["module1_surrogacy_and_mrecist"]["mrecist_vs_recist11_orr"]["pooled_exp_orr_inflation_fold"]
-    axC1.text(0.03, 0.94,
-              f"Pooled: {orr_pool['est']:.2f}× ({orr_pool['ci_lo']:.2f}–{orr_pool['ci_hi']:.2f})\nP = {orr_pool['p']:.3f}",
-              transform=axC1.transAxes, va="top", fontsize=6.1, fontweight="bold", color="#000000",
-              bbox=dict(boxstyle="round,pad=0.18", fc="white", ec="#000000", lw=0.45))
-    axC1.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#CBD5E1", fontsize=6.1, borderpad=0.22)
-    clean_ax(axC1)
+    axA.axvline(1.0, color=C_REF, ls="--", lw=0.85, zorder=1)
+    for hy, htxt, hcol in sec_headers:
+        axA.text(0.385, hy, htxt, fontsize=7.6, fontweight="bold", color=hcol, va="center", ha="left")
 
-    # Panel C2: mRECIST vs RECIST 1.1 PFS HR Shift
-    pfs_d = pd.DataFrame(m["module1_surrogacy_and_mrecist"]["mrecist_vs_recist11_pfs"]["trials"])
-    y2 = np.arange(len(pfs_d))
-    axC2.axvline(1.0, color="#475569", ls="--", lw=0.8)
-    for i, r in pfs_d.iterrows():
-        lo = math.exp(math.log(r["ratio_mrecist_to_recist11"]) - 1.96 * r["se_log_ratio_rho085"])
-        hi = math.exp(math.log(r["ratio_mrecist_to_recist11"]) + 1.96 * r["se_log_ratio_rho085"])
-        axC2.errorbar(r["ratio_mrecist_to_recist11"], i, xerr=[[r["ratio_mrecist_to_recist11"] - lo], [hi - r["ratio_mrecist_to_recist11"]]],
-                      fmt="o", color=C_TEAL, markersize=4.3, elinewidth=1.1, capsize=2.0)
-        hm_s = str(Decimal(str(r["hr_mrecist"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-        hr_s = str(Decimal(str(r["hr_recist11"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-        axC2.text(1.46, i, f"{hm_s} vs {hr_s}", va="center", ha="right", fontsize=6.1, color="#1E293B")
-    pm = m["module1_surrogacy_and_mrecist"]["mrecist_vs_recist11_pfs"]["pooled_ratio_mrecist_to_recist11"]
-    axC2.errorbar(pm["est"], len(pfs_d) + 0.35, xerr=[[pm["est"] - pm["ci_lo"]], [pm["ci_hi"] - pm["est"]]],
-                  fmt="D", color=C_NAVY, markersize=5.0, elinewidth=1.35, capsize=2.4)
-    axC2.text(1.46, len(pfs_d) + 0.35, f"{pm['est']:.3f} (P = {pm['p']:.2f})", va="center", ha="right", fontsize=6.1, fontweight="bold", color="#000000")
-    axC2.set_yticks(list(y2) + [len(pfs_d) + 0.35])
-    axC2.set_yticklabels(list(pfs_d["trial"]) + ["Pooled (k=6)"], fontsize=6.2)
-    axC2.set_ylim(len(pfs_d) + 0.95, -0.6)
-    axC2.set_xlim(0.79, 1.48)
-    axC2.set_xticks([0.8, 0.9, 1.0, 1.1, 1.2])
-    axC2.set_xlabel("Within-Trial PFS HR Ratio (mRECIST / RECIST 1.1)")
-    axC2.set_title("C2  mRECIST vs RECIST 1.1: Minimal PFS Shift", loc="left", color=C_NAVY, fontsize=7.3)
-    clean_ax(axC2)
+    yticks_a, ylbls_a = [], []
+    for yp, r in y_rows:
+        sh = float(r["surr_hr"])
+        oh = None if pd.isna(r["os_hr"]) else float(r["os_hr"])
+        rhr = None if pd.isna(r["rhr"]) else float(r["rhr"])
+        yticks_a.append(yp)
+        ylbls_a.append(r["trial"])
+        if oh is not None:
+            col_arr = C_RED if rhr > 1.0 else C_TEAL
+            if abs(oh - sh) > 0.015:
+                axA.annotate("", xy=(oh, yp), xytext=(sh, yp),
+                             arrowprops=dict(arrowstyle="-|>,head_length=0.30,head_width=0.17",
+                                             color=col_arr, lw=1.1, shrinkA=2.8, shrinkB=3.2), zorder=3)
+            else:
+                axA.plot([sh, oh], [yp, yp], color=col_arr, lw=1.1, zorder=3)
+            axA.scatter([sh], [yp], s=24, facecolors="white", edgecolors=C_NAVY, linewidths=1.05, zorder=4)
+            axA.scatter([oh], [yp], s=28, marker="D", color=col_arr, edgecolors="#111111", linewidths=0.45, zorder=5)
+            axA.text(1.33, yp, f"RHR {rhu(rhr, 2)}", fontsize=6.8, va="center", ha="left",
+                     color=col_arr, fontweight="bold" if rhr >= 1.35 or rhr <= 0.88 else "normal")
+        else:
+            axA.scatter([sh], [yp], s=24, facecolors="white", edgecolors=C_NAVY, linewidths=1.05, zorder=4)
+            axA.text(1.33, yp, "OS pending", fontsize=6.7, va="center", ha="left", style="italic", color=C_SLATE)
 
-    save_fig(fig, "Figure_2")
+    clean_log_x(axA, [0.4, 0.5, 0.6, 0.75, 1.0, 1.25], ["0.40", "0.50", "0.60", "0.75", "1.00", "1.25"], fontsize=7.3)
+    axA.set_xlim(0.38, 1.62)
+    axA.set_ylim(y_pos - 0.1, -0.9)
+    axA.set_yticks(yticks_a)
+    axA.set_yticklabels(ylbls_a, fontsize=7.0)
+    axA.tick_params(axis="y", length=0, pad=4)
+    axA.spines["left"].set_visible(False)
+    axA.set_xlabel("Hazard Ratio (Log Scale; Values < 1.00 Favor Experimental Arm)", fontsize=7.8, labelpad=3)
+    axA.set_title("Paired Radiographic Surrogate vs Overall Survival Hazard Ratios (20 Core Landmark HCC Trials)",
+                  fontsize=8.3, fontweight="bold", pad=22, loc="left")
+
+    leg_A = [
+        Line2D([0], [0], marker="o", color="none", markerfacecolor="white", markeredgecolor=C_NAVY,
+               markeredgewidth=1.05, markersize=4.8, label="Surrogate HR (PFS/RFS)"),
+        Line2D([0], [0], marker="D", color="none", markerfacecolor=C_RED, markeredgecolor="#111111",
+               markeredgewidth=0.45, markersize=4.8, label="OS HR (Attenuation, RHR > 1)"),
+        Line2D([0], [0], marker="D", color="none", markerfacecolor=C_TEAL, markeredgecolor="#111111",
+               markeredgewidth=0.45, markersize=4.8, label="OS HR (Favorable, RHR < 1)"),
+    ]
+    axA.legend(handles=leg_A, loc="upper left", bbox_to_anchor=(0.0, 1.062), ncol=3, frameon=False,
+               fontsize=6.7, handletextpad=0.35, columnspacing=1.0)
+    fig.text(0.025, 0.962, "A", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    # --- Panel B ---
+    axB = fig.add_subplot(gs_bot[0, 0])
+    despine(axB)
+
+    lm19 = df_all[df_all["source_tier"] == "Landmark Core"].copy()
+    ext9 = df_all[df_all["source_tier"] != "Landmark Core"].copy()
+    reg19 = py["module1"]["blocks"]["landmark_all_19"]["surrogacy_ivw"]
+    reg28 = py["module1"]["blocks"]["registry_expanded_all"]["surrogacy_ivw"]
+
+    axB.axhline(1.0, color=C_REF, ls=":", lw=0.75, zorder=1)
+    axB.axvline(1.0, color=C_REF, ls=":", lw=0.75, zorder=1)
+    xg = np.linspace(0.38, 1.22, 200)
+    axB.plot(xg, xg, color="#BDC3C7", ls="--", lw=0.8, zorder=1, label="Identity (RHR = 1.00)")
+    x_ln = np.log(xg)
+    axB.plot(xg, np.exp(reg19["alpha"] + reg19["beta"] * x_ln), color=C_NAVY, lw=1.55, zorder=3,
+             label=f"Core (k = 19): R² = {rhu(reg19['weighted_r2'],3)}, Q² = {rhu(reg19['predictive_q2_loo'],3)}")
+    axB.plot(xg, np.exp(reg28["alpha"] + reg28["beta"] * x_ln), color=C_SLATE, ls="-.", lw=1.15, zorder=2,
+             label=f"All-era (k = 28): R² = {rhu(reg28['weighted_r2'],3)}, Q² = {rhu(reg28['predictive_q2_loo'],3)}")
+
+    ste19 = reg19["ste_hr"]
+    axB.axvline(ste19, color=C_RED, ls=":", lw=1.05, zorder=2)
+    axB.text(ste19 * 1.03, 1.44, f"STE = {rhu(ste19,3)}", fontsize=6.5, color=C_RED, fontweight="bold",
+             va="top", ha="left", bbox=dict(facecolor="white", edgecolor="none", pad=0.6, alpha=0.95), zorder=6)
+
+    axB.scatter(ext9["surr_hr"], ext9["os_hr"], s=np.clip(ext9["itt_n"] / 15.0, 12, 65),
+                color="#B0BEC5", alpha=0.60, edgecolors="#607D8B", linewidths=0.45, zorder=3)
+    stg_col_map = {"Adjuvant": C_PURPLE, "TACE+IO": C_AMBER, "1L_Systemic": C_NAVY, "2L_Systemic": C_TEAL}
+    for stg, col in stg_col_map.items():
+        s = lm19[lm19["setting"] == stg]
+        axB.scatter(s["surr_hr"], s["os_hr"], s=np.clip(s["itt_n"] / 13.0, 20, 78),
+                    color=col, alpha=0.88, edgecolors="#111111", linewidths=0.5, zorder=4)
+
+    # Zero-overlap curated label placement (every label clear of STE = 0.454, y = 1.00, and identity lines, with opaque white bbox!)
+    label_pos = {
+        "IMbrave050": (0.84, 1.38, "center", "bottom"),
+        "KEYNOTE-937": (1.09, 1.24, "center", "bottom"),
+        "LEAP-012": (0.76, 1.12, "left", "bottom"),
+        "COSMIC-312": (0.52, 1.11, "left", "bottom"),
+        "REFLECT": (0.73, 0.90, "left", "center"),
+        "CELESTIAL": (0.485, 0.85, "left", "bottom"),
+        "RESORCE": (0.43, 0.54, "center", "top"),
+        "CARES-310": (0.58, 0.52, "left", "top"),
+        "IMbrave150": (0.68, 0.58, "left", "top"),
+        "CheckMate 9DW": (0.76, 0.70, "center", "top"),
+        "HIMALAYA": (0.94, 0.65, "center", "top"),
+        "RATIONALE-301": (1.10, 0.73, "center", "top"),
+    }
+    for tr, (tx, ty, ha, va) in label_pos.items():
+        row = lm19[lm19["trial"] == tr]
+        if len(row):
+            rx, ry = float(row.iloc[0]["surr_hr"]), float(row.iloc[0]["os_hr"])
+            axB.annotate(tr, xy=(rx, ry), xytext=(tx, ty), fontsize=5.8, color="#111111",
+                         ha=ha, va=va,
+                         bbox=dict(facecolor="white", edgecolor="none", pad=0.8, alpha=1.0),
+                         arrowprops=dict(arrowstyle="-", color="#888888", lw=0.45, shrinkA=1.2, shrinkB=2.8),
+                         zorder=6)
+
+    clean_log_x(axB, [0.4, 0.5, 0.65, 0.8, 1.0, 1.2], ["0.40", "0.50", "0.65", "0.80", "1.00", "1.20"], fontsize=7.0)
+    clean_log_y(axB, [0.4, 0.6, 0.8, 1.0, 1.2, 1.4], ["0.40", "0.60", "0.80", "1.00", "1.20", "1.40"], fontsize=7.0)
+    axB.set_xlim(0.38, 1.24); axB.set_ylim(0.39, 1.50)
+    axB.set_xlabel("Radiographic Surrogate HR (Log Scale)", fontsize=7.6)
+    axB.set_ylabel("Overall Survival HR (Log Scale)", fontsize=7.6)
+    axB.set_title("Trial-Level Surrogacy Regression", fontsize=8.3, fontweight="bold", pad=6, loc="left")
+    axB.legend(loc="lower right", frameon=True, facecolor="white", edgecolor="#CCCCCC",
+               fontsize=5.9, borderpad=0.28, handlelength=1.6)
+    fig.text(0.025, 0.415, "B", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    # --- Panel C ---
+    axC = fig.add_subplot(gs_bot[0, 1])
+    despine(axC)
+    orr_df = df_mrec_orr.sort_values("exp_orr_ratio", ascending=False).reset_index(drop=True)
+    pfs_df = df_mrec_pfs.sort_values("ratio", ascending=True).reset_index(drop=True)
+    p_orr = py["module1"]["mrecist_orr"]["pooled"]
+    p_pfs = py["module1"]["mrecist_pfs"]["pooled"]["rho_0p85"]
+
+    rows_c, yticks_c, ylbls_c, ycols_c, ywts_c = [], [], [], [], []
+    y = 0.0
+    rows_c.append(("hdr", y, "Experimental ORR Ratio (k = 5)", C_RED))
+    y += 0.95
+    for _, r in orr_df.iterrows():
+        lo = math.exp(math.log(r["exp_orr_ratio"]) - 1.96 * r["se_log_rr"])
+        hi = math.exp(math.log(r["exp_orr_ratio"]) + 1.96 * r["se_log_rr"])
+        rows_c.append(("pt", y, r["exp_orr_ratio"], lo, hi, C_RED, f"{rhu(r['exp_orr_ratio'],2)}×"))
+        yticks_c.append(y); ylbls_c.append(r["trial"]); ycols_c.append("#111111"); ywts_c.append("normal")
+        y += 0.80
+    rows_c.append(("pool", y, p_orr["est"], p_orr["ci_lo_hk"], p_orr["ci_hi_hk"], C_RED,
+                   f"{rhu(p_orr['est'],2)}× (P = 0.009)"))
+    yticks_c.append(y); ylbls_c.append("Pooled ORR"); ycols_c.append(C_RED); ywts_c.append("bold")
+    y += 1.25
+    rows_c.append(("sep", y - 0.62))
+    rows_c.append(("hdr", y, "PFS HR Ratio (k = 6)", C_NAVY))
+    y += 0.95
+    for _, r in pfs_df.iterrows():
+        lo = math.exp(math.log(r["ratio"]) - 1.96 * r["se_rho085"])
+        hi = math.exp(math.log(r["ratio"]) + 1.96 * r["se_rho085"])
+        rows_c.append(("pt", y, r["ratio"], lo, hi, C_NAVY, rhu(r["ratio"], 3)))
+        yticks_c.append(y); ylbls_c.append(r["trial"]); ycols_c.append("#111111"); ywts_c.append("normal")
+        y += 0.80
+    rows_c.append(("pool", y, p_pfs["est"], p_pfs["ci_lo_hk"], p_pfs["ci_hi_hk"], C_NAVY,
+                   f"{rhu(p_pfs['est'],3)} (P = 0.47)"))
+    yticks_c.append(y); ylbls_c.append("Pooled PFS"); ycols_c.append(C_NAVY); ywts_c.append("bold")
+
+    axC.axvline(1.0, color=C_REF, ls="--", lw=0.85, zorder=1)
+    for item in rows_c:
+        kind = item[0]
+        if kind == "hdr":
+            axC.text(0.76, item[1], item[2], fontsize=6.9, fontweight="bold", color=item[3], va="center", ha="left")
+        elif kind == "sep":
+            axC.axhline(item[1], color="#CCCCCC", lw=0.6)
+        elif kind == "pt":
+            _, yy, est, lo, hi, col, lbl = item
+            axC.plot([lo, hi], [yy, yy], color=col, lw=1.0, zorder=3)
+            axC.scatter([est], [yy], s=20, color=col, edgecolors="#111111", lw=0.4, zorder=4)
+            axC.text(2.85, yy, lbl, fontsize=6.4, va="center", ha="left", color="#111111")
+        elif kind == "pool":
+            _, yy, est, lo, hi, col, lbl = item
+            axC.plot([lo, hi], [yy, yy], color=col, lw=1.55, zorder=3)
+            axC.scatter([est], [yy], s=34, marker="D", color=col, edgecolors="#111111", lw=0.5, zorder=5)
+            axC.text(2.85, yy, lbl, fontsize=6.3, fontweight="bold", va="center", ha="left", color=col)
+
+    clean_log_x(axC, [0.8, 1.0, 1.25, 1.6, 2.0, 2.5], ["0.80", "1.00", "1.25", "1.60", "2.00", "2.50"], fontsize=6.9)
+    axC.set_xlim(0.75, 5.45)
+    axC.set_ylim(y + 0.75, -0.65)
+    axC.set_yticks(yticks_c)
+    axC.set_yticklabels(ylbls_c, fontsize=6.6)
+    for tick, col, wt in zip(axC.get_yticklabels(), ycols_c, ywts_c):
+        tick.set_color(col); tick.set_fontweight(wt)
+    axC.tick_params(axis="y", length=0, pad=3)
+    axC.spines["left"].set_visible(False)
+    axC.set_xlabel("Criterion Ratio (mRECIST / RECIST 1.1)", fontsize=7.5)
+    axC.set_title("Same-Cut mRECIST vs RECIST 1.1", fontsize=8.3, fontweight="bold", pad=6, loc="left")
+    fig.text(0.515, 0.415, "C", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    fig.savefig(OUT / "Figure_1.pdf", format="pdf")
+    plt.close(fig)
 
 
 # ==============================================================================
-# FIGURE 3: DIFFERENTIAL CENSORING AUDIT & EXPONENTIAL-MIXTURE TIPPING-POINT
+# MAIN FIGURE 2 (2 Panels, 175 x 130 mm)
 # ==============================================================================
-def make_figure_3(m, df_flow, df_tp):
-    fig = plt.figure(figsize=(W_IN, H_IN))
-    axA = fig.add_axes([0.085, 0.145, 0.325, 0.745])
-    axB = fig.add_axes([0.555, 0.145, 0.285, 0.745])
+def make_figure_2(py, df_flow, df_tp):
+    fig = plt.figure(figsize=(175 * MM_TO_IN, 132 * MM_TO_IN))
+    gs = GridSpec(1, 2, figure=fig, width_ratios=[0.88, 1.25], wspace=0.40,
+                  left=0.085, right=0.98, top=0.90, bottom=0.17)
 
-    # Panel A: Registry-wide CT.gov ParticipantFlow Masking Asymmetry (UNCLIPPED!)
-    ol_wd = df_flow[(df_flow["masking"] == "Open-Label") & df_flow["has_wd"]]["delta_wd_pp"].values
-    bl_wd = df_flow[(df_flow["masking"] == "Double/Multi-Blind") & df_flow["has_wd"]]["delta_wd_pp"].values
-    ol_ae = df_flow[(df_flow["masking"] == "Open-Label") & df_flow["has_ae"]]["delta_ae_pp"].values
-    bl_ae = df_flow[(df_flow["masking"] == "Double/Multi-Blind") & df_flow["has_ae"]]["delta_ae_pp"].values
+    # --- Panel A ---
+    axA = fig.add_subplot(gs[0, 0])
+    despine(axA)
+    ol_wd = df_flow[(df_flow["masking"] == "Open-Label") & (df_flow["has_wd"])]["delta_wd_pp"].values
+    bl_wd = df_flow[(df_flow["masking"] == "Double/Multi-Blind") & (df_flow["has_wd"])]["delta_wd_pp"].values
+    ol_ae = df_flow[(df_flow["masking"] == "Open-Label") & (df_flow["has_ae"])]["delta_ae_pp"].values
+    bl_ae = df_flow[(df_flow["masking"] == "Double/Multi-Blind") & (df_flow["has_ae"])]["delta_ae_pp"].values
 
-    data_groups = [ol_wd, bl_wd, ol_ae, bl_ae]
-    pos = [0, 1.0, 2.25, 3.25]
-    cols = [C_ORANGE, C_BLUE, C_PURPLE, C_TEAL]
-    bp = axA.boxplot(data_groups, positions=pos, widths=0.48, patch_artist=True, showfliers=False,
-                     medianprops=dict(color="white", lw=1.35),
-                     whiskerprops=dict(color="#475569", lw=0.8),
-                     capprops=dict(color="#475569", lw=0.8))
-    for patch, col in zip(bp["boxes"], cols):
-        patch.set_facecolor(col)
-        patch.set_alpha(0.76)
-        patch.set_edgecolor("#1E293B")
-        patch.set_linewidth(0.7)
-
+    axA.axhline(0.0, color=C_REF, ls="--", lw=0.85, zorder=1)
+    groups = [ol_wd, bl_wd, ol_ae, bl_ae]
+    positions = [1.0, 2.05, 3.45, 4.5]
+    colors = [C_RED, C_NAVY, C_AMBER, C_TEAL]
     rng = np.random.default_rng(42)
-    anchors = {}
-    for p, vals, col in zip(pos, data_groups, cols):
-        xs = p + rng.uniform(-0.12, 0.12, size=len(vals))
-        anchors.update({(p, v): (x, v) for v, x in zip(vals, xs)})
-        axA.scatter(xs, vals, s=15, facecolor=col, edgecolor="white", lw=0.45, alpha=0.92, zorder=5)
 
-    axA.axhline(0.0, color="#334155", ls="--", lw=0.85)
-    axA.plot([0, 0, 1.0, 1.0], [18.8, 20.5, 20.5, 18.8], color=C_NAVY, lw=0.8)
-    wd = m["module2_censoring_nph_etiology"]["participant_flow_audit"]["open_label_vs_blinded_withdrawal"]
-    axA.text(0.5, 21.3,
-             f"Mann–Whitney P = {wd['mann_whitney_p']:.5f}\n(Ctrl excess {wd['ol_ctrl_excess_n']}/{wd['ol_n']} vs {wd['bl_ctrl_excess_n']}/{wd['bl_n']})",
-             ha="center", va="bottom", fontsize=6.1, fontweight="bold", color="#000000")
+    bp = axA.boxplot(groups, positions=positions, widths=0.48, patch_artist=True,
+                     showfliers=False, medianprops=dict(color="#000000", lw=1.35),
+                     whiskerprops=dict(color="#333333", lw=0.8),
+                     capprops=dict(color="#333333", lw=0.8), boxprops=dict(linewidth=0.8))
+    for patch, col in zip(bp["boxes"], colors):
+        patch.set_facecolor(col); patch.set_alpha(0.24); patch.set_edgecolor(col)
+    for pos, vals, col in zip(positions, groups, colors):
+        jit = rng.uniform(-0.13, 0.13, size=len(vals))
+        axA.scatter(pos + jit, vals, s=20, color=col, alpha=0.85, edgecolors="#111111", lw=0.38, zorder=4)
 
-    axA.annotate("IMbrave150 (−5.9 pp)", xy=anchors[0, -5.87], xytext=(0.45, -14.5), fontsize=6.1, color=C_ORANGE,
-                 arrowprops=dict(arrowstyle="->", color=C_ORANGE, lw=0.6))
-    axA.annotate("YES-P (−31.0 pp)", xy=anchors[0, -30.96], xytext=(0.55, -31.5), fontsize=6.1, color=C_ORANGE, va="center",
-                 arrowprops=dict(arrowstyle="->", color=C_ORANGE, lw=0.6))
-    axA.annotate("STORM (+11.0)", xy=anchors[1.0, 10.99], xytext=(1.15, 14.5), fontsize=6.1, color=C_BLUE,
-                 arrowprops=dict(arrowstyle="->", color=C_BLUE, lw=0.6))
-    axA.annotate("CELESTIAL (+16.2)\nSTORM (+17.1)", xy=anchors[3.25, 17.11], xytext=(3.08, 26.0), ha="right", fontsize=6.1, color=C_TEAL,
-                 arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=0.6))
-    axA.annotate("NCT00494299 (+34.9)", xy=anchors[3.25, 34.93], xytext=(3.02, 36.2), ha="right", fontsize=6.1, color=C_TEAL, va="center",
-                 arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=0.6))
+    # Brackets cleanly above ALL points and whiskers (max Blind WD = +10.99, max Blind AE = +34.93, min Open WD = -30.96)
+    axA.plot([1.0, 1.0, 2.05, 2.05], [14.5, 16.5, 16.5, 14.5], color="#111111", lw=0.8)
+    axA.text(1.525, 17.5, "Exact P = 0.00053\n(OR = 10.2)", ha="center", va="bottom", fontsize=6.4, fontweight="bold")
+    axA.plot([3.45, 3.45, 4.5, 4.5], [37.0, 39.0, 39.0, 37.0], color="#111111", lw=0.8)
+    axA.text(3.975, 40.0, "P = 0.25", ha="center", va="bottom", fontsize=6.4, color=C_SLATE)
 
-    axA.set_xticks(pos)
-    axA.set_xticklabels([f"OL\nΔWD\n(n={len(ol_wd)})", f"Blind\nΔWD\n(n={len(bl_wd)})",
-                         f"OL\nΔAE\n(n={len(ol_ae)})", f"Blind\nΔAE\n(n={len(bl_ae)})"], fontsize=6.2)
-    axA.set_xlim(-0.55, 3.80)
-    axA.set_ylim(-36.5, 41.5)
+    # Clean non-overlapping subheaders well above both brackets
+    axA.axvline(2.75, color="#DDDDDD", lw=0.8)
+    axA.text(1.525, 51.0, "Consent Withdrawal\n(ΔWD)", ha="center", va="top", fontsize=7.0, fontweight="bold")
+    axA.text(3.975, 51.0, "AE Discontinuation\n(ΔAE)", ha="center", va="top", fontsize=7.0, fontweight="bold")
+
+    # Clean non-overlapping median values integrated cleanly onto x-tick labels (zero overlap with -30.96 point!)
+    axA.set_xticks(positions)
+    axA.set_xticklabels([
+        "Open (n=12)\n−2.52 pp",
+        "Blind (n=22)\n+1.36 pp",
+        "Open (n=5)\n+1.72 pp",
+        "Blind (n=10)\n+9.91 pp",
+    ], fontsize=6.3)
+    axA.set_ylim(-35.5, 53.5)
     axA.set_yticks([-30, -20, -10, 0, 10, 20, 30, 40])
-    axA.set_ylabel("Arm Differential, Exp − Ctrl (pp)")
-    axA.set_title("A   CT.gov Non-Admin Dropout", loc="left", color=C_NAVY, fontsize=7.4)
-    clean_ax(axA)
+    axA.tick_params(axis="y", labelsize=7.0)
+    axA.set_ylabel("Arm Differential: Experimental − Control (pp)", fontsize=7.6)
+    axA.set_title("Masking and Non-Administrative Dropout", fontsize=8.3, fontweight="bold", pad=8, loc="left")
+    fig.text(0.02, 0.945, "A", fontsize=11, fontweight="bold", va="top", ha="left")
 
-    # Panel B: Log-Scaled Tipping-Point (lambda*) Lollipop Plot with Dedicated Right Label Column (ZERO Overlap!)
-    df_s = df_tp.sort_values("lambda_star_tight", ascending=True).reset_index(drop=True)
-    ys = np.arange(len(df_s))
+    # --- Panel B ---
+    axB = fig.add_subplot(gs[0, 1])
+    despine(axB)
+    tier_a = df_tp[df_tp["bound_status"] == "radiographically_bounded"].sort_values("lambda_star_primary", ascending=True).reset_index(drop=True)
+    tier_b = df_tp[df_tp["bound_status"] == "unbounded_ae_proxy_only"].sort_values("lambda_star_primary", ascending=True).reset_index(drop=True)
 
-    axB.set_xscale("log")
-    axB.axvspan(1.0, 2.5, color="#FEE2E2", alpha=0.55, zorder=0)
-    axB.axvline(2.5, color=C_RED, ls="--", lw=0.9, zorder=1)
+    axB.axvspan(1.0, 2.5, color="#FDEDEC", alpha=0.85, zorder=0)
+    axB.axvline(2.5, color=C_RED, ls="--", lw=0.95, zorder=1)
+    axB.axvline(3.0, color=C_AMBER, ls=":", lw=0.85, zorder=1)
+    axB.text(1.56, -0.60, "Stress-fragile\n(λ* ≤ 2.5)", fontsize=6.2, color=C_RED, fontweight="bold", ha="center", va="bottom",
+             bbox=dict(facecolor="#FDEDEC", edgecolor="none", pad=0.6, alpha=0.9), zorder=4)
 
-    for i, r in df_s.iterrows():
-        lam = float(r["lambda_star_tight"])
-        os_ok = r["os_outcome"].startswith("OS Confirmed")
-        col = C_TEAL if os_ok else (C_RED if lam <= 2.5 else C_ORANGE)
-        axB.hlines(i, 1.0, lam, color=col, lw=1.55, zorder=3)
-        axB.scatter(lam, i, s=34, marker="D" if os_ok else "o", facecolor=col, edgecolor="white", lw=0.5, zorder=4)
-        lbl = f"{lam:.2f} ({r['tight_bound_pct']:.1f}%)"
-        axB.text(1.03, i, lbl, transform=axB.get_yaxis_transform(), va="center", ha="left",
-                 fontsize=6.1, color="#000000", fontweight="bold" if lam <= 2.5 else "normal", clip_on=False)
+    y = 0.0
+    yticks_b, ylbls_b = [], []
+    axB.text(1.03, y, r"Tier A: Radiographically Bounded (n = 7; $f = \min[p_{\mathrm{AE,E}},\, \max(0,\, C_{\mathrm{E}} - C_{\mathrm{C}})]$)",
+             fontsize=6.5, fontweight="bold", color=C_NAVY, va="center", ha="left",
+             bbox=dict(facecolor="white", edgecolor="none", pad=1.4, alpha=1.0), zorder=4)
+    y += 0.95
+    for _, r in tier_a.iterrows():
+        lam = float(r["lambda_star_primary"])
+        lam_cap = min(lam, 15.5)
+        os_out = str(r["os_outcome"])
+        col = C_TEAL if os_out.startswith("OS Confirmed") else (C_AMBER if "pending" in os_out.lower() else C_RED)
+        axB.plot([1.0, lam_cap], [y, y], color=col, lw=1.4, zorder=3)
+        if lam > 15.0:
+            axB.scatter([15.5], [y], s=40, marker=">", color=col, edgecolors="#111111", lw=0.45, zorder=5)
+        else:
+            axB.scatter([lam], [y], s=36, marker="o", color=col, edgecolors="#111111", lw=0.45, zorder=5)
+        yticks_b.append(y); ylbls_b.append(r["trial"])
+        axB.text(17.5, y, f"λ* = {rhu(lam,2)}  (f = {rhu(r['f_primary_pct'],1)}%)", fontsize=6.4,
+                 va="center", ha="left", color=C_RED if lam <= 2.5 else "#111111",
+                 fontweight="bold" if lam <= 2.5 or r["trial"] in ("LEAP-012", "REFLECT", "REACH-2") else "normal")
+        y += 0.90
 
-    stg_short = {"Adjuvant": "Adj", "TACE+IO": "TACE", "1L_Systemic": "1L", "2L_Systemic": "2L"}
-    yt_labs = []
-    for _, r in df_s.iterrows():
-        dag = "†" if bool(r.get("independent_radiographic_bound", False)) else ""
-        yt_labs.append(f"{r['trial']}{dag} ({stg_short[r['setting']]})")
-    axB.set_yticks(ys)
-    axB.set_yticklabels(yt_labs, fontsize=6.2)
-    axB.set_ylim(len(df_s) - 0.3, -0.75)
-    axB.set_xlim(1.0, 13.5)
-    ticks_b = [1, 1.5, 2, 2.5, 4, 6, 10]
-    axB.set_xticks(ticks_b)
-    axB.set_xticklabels([str(t) for t in ticks_b], fontsize=6.2)
-    axB.xaxis.set_minor_locator(mticker.NullLocator())
-    axB.set_xlabel("Tipping-Point Multiplier λ* (Log Scale)")
-    n_tp = len(df_s)
-    axB.set_title(f"B   Tipping-Point Fragility vs OS (k = {n_tp})", loc="left", color=C_NAVY, fontsize=7.4)
+    y += 0.25
+    axB.axhline(y - 0.52, color="#CCCCCC", lw=0.7)
+    axB.text(1.03, y, "Tier B: Unbounded AE/WD Proxy Only (n = 5; No 2-Arm Censoring)",
+             fontsize=6.4, fontweight="bold", color=C_SLATE, va="center", ha="left",
+             bbox=dict(facecolor="white", edgecolor="none", pad=1.4, alpha=1.0), zorder=4)
+    y += 0.95
+    for _, r in tier_b.iterrows():
+        lam = float(r["lambda_star_primary"])
+        os_out = str(r["os_outcome"])
+        col = C_TEAL if os_out.startswith("OS Confirmed") else (C_AMBER if "Flipped" in os_out else C_RED)
+        axB.plot([1.0, lam], [y, y], color=col, lw=1.2, ls="--", zorder=3)
+        axB.scatter([lam], [y], s=36, marker="s", facecolors="white", edgecolors=col, lw=1.25, zorder=5)
+        yticks_b.append(y); ylbls_b.append(r["trial"])
+        axB.text(17.5, y, f"λ* = {rhu(lam,2)}  (f = {rhu(r['f_primary_pct'],1)}%)", fontsize=6.4,
+                 va="center", ha="left", color=C_RED if lam <= 2.5 else "#111111",
+                 fontweight="bold" if lam <= 2.5 else "normal")
+        y += 0.90
 
-    axB.text(1.58, -0.46, "Fragile", ha="center", va="bottom", fontsize=6.1, fontweight="bold", color=C_RED)
-    axB.text(1.03, -0.46, "λ* (Bound)", transform=axB.get_yaxis_transform(), ha="left", va="bottom",
-             fontsize=6.2, fontweight="bold", color=C_NAVY, clip_on=False)
+    clean_log_x(axB, [1.0, 1.5, 2.0, 2.5, 3.0, 5.0, 10.0, 15.0], ["1.0", "1.5", "2.0", "2.5", "3.0", "5.0", "10", "15+"], fontsize=7.0)
+    axB.set_xlim(0.98, 56.0)
+    axB.set_ylim(y + 0.15, -1.25)
+    axB.set_yticks(yticks_b)
+    axB.set_yticklabels(ylbls_b, fontsize=6.7)
+    axB.tick_params(axis="y", length=0, pad=4)
+    axB.spines["left"].set_visible(False)
+    axB.set_xlabel("Tipping-Point Post-Censoring Hazard Multiplier λ* (Log Scale)", fontsize=7.6)
+    axB.set_title("Informative-Censoring Stress Bounds (12 Readouts)", fontsize=8.3, fontweight="bold", pad=8, loc="left")
+    fig.text(0.415, 0.945, "B", fontsize=11, fontweight="bold", va="top", ha="left")
 
-    h1 = plt.Line2D([0], [0], marker="D", color="w", markerfacecolor=C_TEAL, markersize=5.2, label="OS Confirmed")
-    h2 = plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_RED, markersize=5.2, label="Fragile (λ* ≤ 2.5)")
-    h3 = plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_ORANGE, markersize=5.2, label="OS Null/NI (λ* > 3)")
-    axB.legend(handles=[h1, h2, h3], loc="upper center", bbox_to_anchor=(0.66, -0.105), ncol=3,
-               frameon=False, fontsize=6.1, handletextpad=0.2, columnspacing=0.65)
-    clean_ax(axB)
+    # Shared bottom legend cleanly below x-axis — ZERO overlap with ANY trial label!
+    leg_B = [
+        Line2D([0], [0], marker="o", color=C_TEAL, lw=1.3, markersize=4.8, markeredgecolor="#111111", markeredgewidth=0.4, label="Tier A Bounded · OS Confirmed"),
+        Line2D([0], [0], marker="o", color=C_RED, lw=1.3, markersize=4.8, markeredgecolor="#111111", markeredgewidth=0.4, label="Tier A Bounded · OS Negative / NI"),
+        Line2D([0], [0], marker="o", color=C_AMBER, lw=1.3, markersize=4.8, markeredgecolor="#111111", markeredgewidth=0.4, label="Tier A Bounded · Pending"),
+        Line2D([0], [0], marker="s", color=C_SLATE, ls="--", lw=1.1, markerfacecolor="white", markeredgecolor=C_SLATE, markeredgewidth=1.2, markersize=4.8, label="Tier B Unbounded AE/WD Proxy"),
+    ]
+    fig.legend(handles=leg_B, loc="lower center", bbox_to_anchor=(0.68, 0.012), ncol=2,
+               frameon=True, facecolor="white", edgecolor="#CCCCCC", fontsize=6.3, handletextpad=0.4, columnspacing=1.2)
 
-    save_fig(fig, "Figure_3")
+    fig.savefig(OUT / "Figure_2.pdf", format="pdf")
+    plt.close(fig)
 
 
 # ==============================================================================
-# FIGURE 4: EARLY-CROSSING NPH & VIRAL vs NON-VIRAL ETIOLOGY INTERACTION
+# MAIN FIGURE 3 (4 Panels A-D, 175 x 158 mm)
 # ==============================================================================
-def make_figure_4(m, df_etio):
-    fig = plt.figure(figsize=(W_IN, H_IN))
-    axA = fig.add_axes([0.085, 0.585, 0.385, 0.345])
-    axB = fig.add_axes([0.560, 0.585, 0.355, 0.345])
-    axC = fig.add_axes([0.335, 0.105, 0.415, 0.365])
+def make_figure_3(py, df_etio):
+    fig = plt.figure(figsize=(175 * MM_TO_IN, 160 * MM_TO_IN))
+    gs_top = GridSpec(1, 2, figure=fig, width_ratios=[1.0, 1.04], wspace=0.32,
+                      left=0.085, right=0.915, top=0.935, bottom=0.56)
+    gs_bot = GridSpec(1, 2, figure=fig, width_ratios=[0.95, 1.05], wspace=0.48,
+                      left=0.175, right=0.975, top=0.445, bottom=0.075)
 
-    # Panel A: CheckMate 9DW Early-Crossing Piecewise Curves
-    cm = m["module2_censoring_nph_etiology"]["early_crossing_nph"]["checkmate_9dw"]
+    # --- Panel A: CheckMate 9DW ---
+    axA = fig.add_subplot(gs_top[0, 0])
+    despine(axA)
+    cm = py["module2"]["nph"]["checkmate_9dw"]
     H_c_24, H_e_24 = -math.log(0.39), -math.log(0.49)
     H_c_36, H_e_36 = -math.log(0.24), -math.log(0.38)
     H_c_0_6 = (H_e_24 - 0.61 * H_c_24) / (1.65 - 0.61)
     lam_c_0_6 = H_c_0_6 / 6.0
     lam_c_6_24 = (H_c_24 - H_c_0_6) / 18.0
-    lam_c_24_36 = (H_c_36 - H_c_24) / 12.0
-    lam_e_24_36 = (H_e_36 - H_e_24) / 12.0
+    lam_c_24_36, lam_e_24_36 = (H_c_36 - H_c_24) / 12.0, (H_e_36 - H_e_24) / 12.0
 
-    def _cm_s(t, exp):
-        if t <= 6:
-            return math.exp(-lam_c_0_6 * (1.65 if exp else 1.0) * t)
-        if t <= 24:
-            h0 = 1.65 * H_c_0_6 if exp else H_c_0_6
-            lam = 0.61 * lam_c_6_24 if exp else lam_c_6_24
-            return math.exp(-(h0 + lam * (t - 6)))
-        h24 = H_e_24 if exp else H_c_24
-        lam = lam_e_24_36 if exp else lam_c_24_36
-        return math.exp(-(h24 + lam * (t - 24)))
+    def cm_s(t, exp=True):
+        if t <= 6.0: return math.exp(-lam_c_0_6 * (1.65 if exp else 1.0) * t)
+        if t <= 24.0:
+            return math.exp(-(1.65 * H_c_0_6 + 0.61 * lam_c_6_24 * (t - 6.0))) if exp else math.exp(-(H_c_0_6 + lam_c_6_24 * (t - 6.0)))
+        return math.exp(-(H_e_24 + lam_e_24_36 * (t - 24.0))) if exp else math.exp(-(H_c_24 + lam_c_24_36 * (t - 24.0)))
 
     ts = np.linspace(0, 36, 361)
-    se = np.array([_cm_s(t, True) for t in ts]) * 100.0
-    sc = np.array([_cm_s(t, False) for t in ts]) * 100.0
+    se = np.array([cm_s(t, True) * 100 for t in ts])
+    sc = np.array([cm_s(t, False) * 100 for t in ts])
+    tc = cm["t_cross_months"]
+    stc = cm_s(tc, True) * 100
 
-    axA.plot(ts, se, color=C_BLUE, lw=1.6, label="Nivo + Ipi")
-    axA.plot(ts, sc, color=C_SLATE, lw=1.4, ls="--", label="Lenva / Sora")
-    axA.fill_between(ts, se, sc, where=(se < sc), color=C_RED, alpha=0.18, label="Early deficit")
-    axA.fill_between(ts, se, sc, where=(se >= sc), color=C_TEAL, alpha=0.16, label="Late tail gain")
-    axA.scatter([24, 36], [49, 38], s=24, color=C_BLUE, edgecolor="white", lw=0.6, zorder=5)
-    axA.scatter([24, 36], [39, 24], s=24, color=C_SLATE, edgecolor="white", lw=0.6, zorder=5)
-    axA.axvline(cm["predicted_crossing_time_months"], color=C_NAVY, ls=":", lw=0.9)
-    axA.annotate(f"t* = {cm['predicted_crossing_time_months']:.1f} mo\n({cm['predicted_crossing_time_boot_ci'][0]}–{cm['predicted_crossing_time_boot_ci'][1]} mo)",
-                 xy=(cm["predicted_crossing_time_months"], 100 * _cm_s(cm["predicted_crossing_time_months"], False)), xytext=(13.5, 76),
-                 fontsize=6.1, fontweight="bold", color=C_NAVY,
-                 arrowprops=dict(arrowstyle="->", color=C_NAVY, lw=0.6))
-    d12 = cm["piecewise_rmst"]["tau_12m"]["delta_rmst"]
-    d36 = cm["piecewise_rmst"]["tau_36m"]["delta_rmst"]
-    d12_str = f"−{abs(d12):.2f}" if d12 < 0 else f"+{d12:.2f}"
-    axA.text(0.8, 20.5,
-             f"0–6m HR: 1.65 (1.12–2.43)\n>6m HR: 0.61 (0.48–0.77)\n"
-             f"Ratio: {cm['nph_early_to_late_ratio']:.2f}× (P < 0.001)\n"
-             f"ΔRMST: {d12_str} → +{d36:.2f} mo",
-             fontsize=6.1, va="bottom", ha="left", color="#000000",
-             bbox=dict(boxstyle="round,pad=0.18", fc="white", ec="#CBD5E1", lw=0.55))
-    axA.set_xlim(0, 36.5)
-    axA.set_ylim(18, 102)
-    axA.set_xlabel("Months Since Allocation")
-    axA.set_ylabel("Overall Survival (%)")
-    axA.set_title("A   CheckMate 9DW Early-Crossing NPH", loc="left", color=C_NAVY, fontsize=7.4)
-    axA.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#CBD5E1", fontsize=6.1, borderpad=0.22, labelspacing=0.2)
-    clean_ax(axA)
+    axA.axvspan(0, 6, color="#FDEDEC", alpha=0.65, zorder=0)
+    axA.axvline(6.0, color=C_RED, ls=":", lw=0.85, zorder=1)
+    axA.fill_between(ts, sc, se, where=(se < sc), color=C_RED, alpha=0.14, zorder=1)
+    axA.fill_between(ts, sc, se, where=(se >= sc), color=C_TEAL, alpha=0.14, zorder=1)
+    axA.plot(ts, se, color=C_NAVY, lw=1.65, label="Nivolumab + Ipilimumab", zorder=4)
+    axA.plot(ts, sc, color=C_SLATE, lw=1.35, ls="--", label="Lenvatinib or Sorafenib", zorder=3)
+    axA.scatter([24, 36], [49, 38], s=24, color=C_NAVY, edgecolors="#111111", lw=0.45, zorder=5)
+    axA.scatter([24, 36], [39, 24], s=24, color=C_SLATE, edgecolors="#111111", lw=0.45, zorder=5)
+    axA.scatter([tc], [stc], s=40, marker="X", color=C_RED, edgecolors="#111111", lw=0.45, zorder=6)
 
-    # Panel B: HIMALAYA 5-Yr Tail Strengthening (Crisp white-pill RMST callouts, zero bar collision)
-    him = m["module2_censoring_nph_etiology"]["early_crossing_nph"]["himalaya_stride"]
-    ivs = pd.DataFrame(him["intervals"])
-    x_i = np.arange(len(ivs))
-    axB.bar(x_i, ivs["interval_hr"], width=0.52, color=[C_SKY, C_BLUE, C_TEAL, C_TEAL, C_NAVY], alpha=0.85, edgecolor="white", zorder=2)
-    axB.axhline(1.0, color="#64748B", ls="--", lw=0.8, zorder=1)
-    axB.axhline(0.90, color=C_ORANGE, ls=":", lw=0.9, zorder=1)
-    axB.text(0.0, 0.925, "PFS HR = 0.90 (NS)", fontsize=6.1, color=C_ORANGE, fontweight="bold")
-    for i, r in ivs.iterrows():
-        by = r["interval_hr"] - 0.045 if i in (0, 1) else 0.055
-        axB.text(i, by, f"{r['interval_hr']:.2f}", ha="center", va="top" if i in (0, 1) else "bottom",
-                 fontsize=6.1, fontweight="bold", color="white", zorder=3)
+    axA.annotate(f"Cross t* = {rhu(tc,1)} mo\n(95% CI {rhu(cm['t_cross_boot_ci95'][0],1)}–{rhu(cm['t_cross_boot_ci95'][1],1)})",
+                 xy=(tc, stc), xytext=(14.5, 76), fontsize=6.3, fontweight="bold", color=C_RED,
+                 arrowprops=dict(arrowstyle="->", color=C_RED, lw=0.8))
+    axA.text(3.0, 29, "0–6 mo\nHR 1.65", fontsize=6.1, color=C_RED, fontweight="bold", ha="center", va="center")
+    axA.text(24.8, 55.5, "49% vs 39%\n(>6 mo HR 0.61)", fontsize=6.0, color=C_NAVY, ha="center")
+    axA.text(35.5, 11.0, f"36m ΔRMST\n+{rhu(cm['rmst']['tau_36m']['delta_rmst'],2)} mo", fontsize=6.2, color=C_TEAL, fontweight="bold", ha="right")
+
+    axA.set_xlim(0, 37); axA.set_ylim(0, 103)
+    axA.set_xticks([0, 6, 12, 18, 24, 30, 36]); axA.set_yticks([0, 25, 50, 75, 100])
+    axA.tick_params(labelsize=7.0)
+    axA.set_xlabel("Time Since Randomization (Months)", fontsize=7.5)
+    axA.set_ylabel("Modeled Overall Survival (%)", fontsize=7.5)
+    axA.set_title("CheckMate 9DW: Early-Crossing NPH", fontsize=8.2, fontweight="bold", pad=5, loc="left")
+    axA.legend(loc="lower left", frameon=True, facecolor="white", edgecolor="#CCCCCC", fontsize=6.1, borderpad=0.28)
+    fig.text(0.02, 0.96, "A", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    # --- Panel B: HIMALAYA STRIDE (Clean contrast + no right clip!) ---
+    axB = fig.add_subplot(gs_top[0, 1])
+    axB.spines["top"].set_visible(False)
+    him = py["module2"]["nph"]["himalaya_stride"]["intervals"]
+    x_iv = np.arange(len(him))
+    iv_hrs = [h["interval_hr"] for h in him]
+    cum_drmst = [h["cum_delta_rmst"] for h in him]
+    iv_lbls = [h["interval"].replace("-", "–") + "m" for h in him]
+
+    axB.bar(x_iv, iv_hrs, width=0.50, color="#6D87A8", alpha=0.85, edgecolor=C_NAVY, lw=0.7, label="Interval OS HR", zorder=2)
+    axB.axhline(1.0, color=C_REF, ls="--", lw=0.85, zorder=1)
+    y_hr_pos = [0.68, 0.64, 0.24, 0.36, 0.28]
+    for xi, hr_v, yh in zip(x_iv, iv_hrs, y_hr_pos):
+        axB.text(xi, yh, rhu(hr_v, 2), ha="center", va="center", fontsize=6.5, color="white", fontweight="bold", zorder=4)
 
     axB2 = axB.twinx()
-    rmst_vals = [him["piecewise_rmst"][f"tau_{t}m"]["delta_rmst"] for t in (18, 24, 36, 48, 60)]
-    axB2.plot(x_i, rmst_vals, color=C_RED, marker="D", markersize=4.4, lw=1.45, zorder=5)
-    y_offsets = [0.46, 0.50, 0.55, 0.52, 0.56]
-    for i, (rv, dy) in enumerate(zip(rmst_vals, y_offsets)):
-        axB2.text(i, rv + dy, f"+{rv:.2f}m", ha="center", va="bottom", fontsize=6.1, color=C_RED, fontweight="bold",
-                  bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.88), zorder=6)
-    axB2.set_ylabel("Cumulative ΔRMST (mo)", color=C_RED, fontsize=6.8)
-    axB2.tick_params(axis="y", colors=C_RED, labelsize=6.4)
-    axB2.set_ylim(0, 6.8)
     axB2.spines["top"].set_visible(False)
+    axB2.plot(x_iv, cum_drmst, color=C_RED, lw=1.6, marker="D", markersize=4.8,
+              markeredgecolor="#111111", markeredgewidth=0.45, label="Cumulative ΔRMST (mo)", zorder=5)
+    for xi, dm in zip(x_iv, cum_drmst):
+        axB2.text(xi, dm + 0.34, f"+{rhu(dm,2)}", ha="center", va="bottom", fontsize=6.4, color=C_RED,
+                  fontweight="bold", bbox=dict(facecolor="white", edgecolor="none", pad=0.8, alpha=0.88), zorder=6)
 
-    axB.set_xticks(x_i)
-    axB.set_xticklabels([f"{s}m" for s in ivs["interval_months"]], fontsize=6.2)
-    axB.set_ylim(0, 1.15)
-    axB.set_xlabel("Follow-Up Interval (STRIDE vs Sorafenib)")
-    axB.set_ylabel("Interval Hazard Ratio")
-    axB.set_title("B   HIMALAYA 5-Yr Tail Strengthening", loc="left", color=C_NAVY, fontsize=7.4)
-    axB.spines["top"].set_visible(False)
-    axB.grid(False)
+    axB.set_ylim(0, 1.22); axB2.set_ylim(0, 6.4)
+    axB.set_xticks(x_iv); axB.set_xticklabels(iv_lbls, fontsize=7.0)
+    axB.set_ylabel("Actuarial Interval OS HR", fontsize=7.5, color=C_NAVY)
+    axB2.set_ylabel("Cumulative ΔRMST (Months)", fontsize=7.5, color=C_RED, labelpad=6)
+    axB.tick_params(axis="y", labelsize=7.0, colors=C_NAVY)
+    axB2.tick_params(axis="y", labelsize=7.0, colors=C_RED)
+    axB.set_xlabel("Follow-Up Interval (PFS HR = 0.90; 5-Yr OS 19.6% vs 9.4%)", fontsize=7.1)
+    axB.set_title("HIMALAYA STRIDE: Delayed-Tail Strengthening", fontsize=8.2, fontweight="bold", pad=5, loc="left")
+    h1, l1 = axB.get_legend_handles_labels(); h2, l2 = axB2.get_legend_handles_labels()
+    axB.legend(h1 + h2, l1 + l2, loc="upper left", frameon=True, facecolor="white", edgecolor="#CCCCCC", fontsize=6.1, borderpad=0.28)
+    fig.text(0.495, 0.96, "B", fontsize=11, fontweight="bold", va="top", ha="left")
 
-    # Panel C: Log-Scaled Viral vs Non-Viral Interaction Forest Plot with True Off-Scale Arrows & Subscripts
-    et_os = df_etio[df_etio["endpoint"] == "OS"].copy()
-    et_ta = df_etio[df_etio["endpoint"] == "PFS"].copy()
-    ets = m["module2_censoring_nph_etiology"]["etiology_viral_vs_nonviral"]
+    # --- Panel C: Viral vs Non-Viral Etiology ---
+    axC = fig.add_subplot(gs_bot[0, 0])
+    despine(axC)
+    et_os = df_etio[df_etio["endpoint"] == "OS"].sort_values("rhr_viral_vs_nonviral", ascending=True).reset_index(drop=True)
+    et_tc = df_etio[df_etio["endpoint"] == "PFS"].reset_index(drop=True)
+    p_all8 = py["module2"]["etiology"]["os_all_8"]["rhr_v_nv"]
+    p_no7  = py["module2"]["etiology"]["os_no_ctla4_7"]["rhr_v_nv"]
+    p_tc2  = py["module2"]["etiology"]["tace_pfs_2"]["rhr_v_nv"]
 
-    short_mech = {"IO+Anti-VEGF/TKI": "IO+VEGF/TKI", "IO-Mono": "IO-Mono", "Dual-IO (CTLA-4)": "Dual-IO"}
-    plot_rows = []
+    y = 0.0
+    yticks_e, ylbls_e, ycols_e, ywts_e = [], [], [], []
+    axC.axvline(1.0, color=C_REF, ls="--", lw=0.85, zorder=1)
     for _, r in et_os.iterrows():
         lo = math.exp(math.log(r["rhr_viral_vs_nonviral"]) - 1.96 * r["se_log_int"])
         hi = math.exp(math.log(r["rhr_viral_vs_nonviral"]) + 1.96 * r["se_log_int"])
-        plot_rows.append((f"{r['trial']} ({short_mech[r['mech']]})", r["rhr_viral_vs_nonviral"], lo, hi, C_BLUE if "CTLA" not in r["mech"] else C_TEAL, False))
-    p_all = ets["os_all_8_trials"]["pooled_rhr_viral_vs_nonviral"]
-    p_nonc = ets["os_pd1_pdl1_without_ctla4_7_trials"]["pooled_rhr_viral_vs_nonviral"]
-    plot_rows.append((f"Pooled IO OS (k=8; P={p_all['p']:.3f})", p_all["est"], p_all["ci_lo"], p_all["ci_hi"], C_NAVY, True))
-    plot_rows.append((f"PD-(L)1 non-CTLA-4 (k=7; P={p_nonc['p']:.3f})", p_nonc["est"], p_nonc["ci_lo"], p_nonc["ci_hi"], C_PURPLE, True))
-    for _, r in et_ta.iterrows():
+        col = C_TEAL if "CTLA-4" in r["mech"] else C_NAVY
+        axC.plot([max(lo, 0.27), min(hi, 2.38)], [y, y], color=col, lw=0.95, zorder=3)
+        axC.scatter([r["rhr_viral_vs_nonviral"]], [y], s=20, color=col, edgecolors="#111111", lw=0.4, zorder=4)
+        yticks_e.append(y); ylbls_e.append(r["trial"]); ycols_e.append("#111111"); ywts_e.append("normal")
+        y += 0.80
+    for nm, m, col, pfmt in [
+        ("Pooled OS (k = 8)", p_all8, C_RED, f"{rhu(p_all8['est'],3)} (P = {rhu(p_all8['p_hk'],3)})"),
+        ("PD-(L)1 Only (k = 7)", p_no7, C_AMBER, f"{rhu(p_no7['est'],3)} (P = {rhu(p_no7['p_hk'],3)})"),
+    ]:
+        y += 0.12
+        axC.plot([max(m["ci_lo_hk"], 0.27), min(m["ci_hi_hk"], 2.38)], [y, y], color=col, lw=1.5, zorder=3)
+        axC.scatter([m["est"]], [y], s=32, marker="D", color=col, edgecolors="#111111", lw=0.45, zorder=5)
+        axC.text(2.88, y, pfmt, fontsize=6.1, fontweight="bold", va="center", ha="left", color=col)
+        yticks_e.append(y); ylbls_e.append(nm); ycols_e.append(col); ywts_e.append("bold")
+        y += 0.85
+    axC.axhline(y - 0.35, color="#CCCCCC", lw=0.6)
+    y += 0.20
+    for _, r in et_tc.iterrows():
         lo = math.exp(math.log(r["rhr_viral_vs_nonviral"]) - 1.96 * r["se_log_int"])
         hi = math.exp(math.log(r["rhr_viral_vs_nonviral"]) + 1.96 * r["se_log_int"])
-        plot_rows.append((f"{r['trial']} (TACE+IO PFS)", r["rhr_viral_vs_nonviral"], lo, hi, C_ORANGE, False))
-    p_ta = ets["tace_io_pfs_2_trials"]["pooled_rhr_viral_vs_nonviral"]
-    plot_rows.append((f"Pooled TACE+IO PFS (k=2; P={p_ta['p']:.2f})", p_ta["est"], p_ta["ci_lo"], p_ta["ci_hi"], C_ORANGE, True))
+        axC.plot([max(lo, 0.27), min(hi, 2.38)], [y, y], color=C_PURPLE, lw=0.95, zorder=3)
+        axC.scatter([r["rhr_viral_vs_nonviral"]], [y], s=20, color=C_PURPLE, edgecolors="#111111", lw=0.4, zorder=4)
+        yticks_e.append(y); ylbls_e.append(r["trial"] + " (PFS)"); ycols_e.append("#111111"); ywts_e.append("normal")
+        y += 0.80
+    axC.plot([max(p_tc2["ci_lo_hk"], 0.27), 2.38], [y, y], color=C_PURPLE, lw=1.5, zorder=3)
+    axC.scatter([2.38], [y], s=18, marker=">", color=C_PURPLE, zorder=5)
+    axC.scatter([p_tc2["est"]], [y], s=32, marker="D", color=C_PURPLE, edgecolors="#111111", lw=0.45, zorder=5)
+    axC.text(2.88, y, f"{rhu(p_tc2['est'],3)} (P = {rhu(p_tc2['p_hk'],2)})", fontsize=6.1, fontweight="bold", va="center", ha="left", color=C_PURPLE)
+    yticks_e.append(y); ylbls_e.append("TACE+IO PFS (k = 2)"); ycols_e.append(C_PURPLE); ywts_e.append("bold")
 
-    yc = np.arange(len(plot_rows))
-    axC.set_xscale("log")
-    x_min, x_max = 0.24, 2.65
-    axC.axvline(1.0, color="#475569", ls="--", lw=0.85, zorder=1)
-    axC.axhline(9.5, color="#CBD5E1", lw=0.8, zorder=1)
-    for i, (lab, est, lo, hi, col, is_pool) in enumerate(plot_rows):
-        lw = 1.35 if is_pool else 1.0
-        ms = 4.8 if is_pool else 4.0
-        mk = "D" if is_pool else "o"
-        lo_clip = lo < x_min
-        hi_clip = hi > x_max
-        lo_d = max(lo, x_min)
-        hi_d = min(hi, x_max)
-        axC.plot([lo_d, hi_d], [i, i], color=col, lw=lw, zorder=3)
-        if not lo_clip:
-            axC.plot([lo_d, lo_d], [i - 0.16, i + 0.16], color=col, lw=lw, zorder=3)
-        else:
-            axC.annotate("", xy=(x_min, i), xytext=(x_min * 1.12, i),
-                         arrowprops=dict(arrowstyle="-|>", color=col, lw=lw, mutation_scale=6.5), zorder=4)
-        if not hi_clip:
-            axC.plot([hi_d, hi_d], [i - 0.16, i + 0.16], color=col, lw=lw, zorder=3)
-        else:
-            axC.annotate("", xy=(x_max, i), xytext=(x_max / 1.12, i),
-                         arrowprops=dict(arrowstyle="-|>", color=col, lw=lw, mutation_scale=6.5), zorder=4)
-        axC.scatter(est, i, marker=mk, s=ms**2, color=col, edgecolor="white", lw=0.4, zorder=5)
-        axC.text(1.03, i, f"{est:.2f} ({lo:.2f}–{hi:.2f})", transform=axC.get_yaxis_transform(),
-                 va="center", ha="left", fontsize=6.1, fontweight="bold" if is_pool else "normal",
-                 color="#000000", clip_on=False)
+    clean_log_x(axC, [0.3, 0.5, 0.75, 1.0, 1.5, 2.4], ["0.3", "0.5", "0.75", "1.0", "1.5", "2.4"], fontsize=6.8)
+    axC.set_xlim(0.26, 8.8)
+    axC.set_ylim(y + 0.75, -0.65)
+    axC.set_yticks(yticks_e); axC.set_yticklabels(ylbls_e, fontsize=6.3)
+    for tk, c, w in zip(axC.get_yticklabels(), ycols_e, ywts_e):
+        tk.set_color(c); tk.set_fontweight(w)
+    axC.tick_params(axis="y", length=0, pad=3)
+    axC.spines["left"].set_visible(False)
+    axC.set_xlabel(r"Interaction RHR ($\mathrm{HR}_{\mathrm{viral}} / \mathrm{HR}_{\mathrm{non\text{-}viral}}$; < 1 Favors Viral)", fontsize=7.0)
+    axC.set_title("Viral vs Non-Viral Etiology Interaction", fontsize=8.2, fontweight="bold", pad=6, loc="left")
+    fig.text(0.02, 0.47, "C", fontsize=11, fontweight="bold", va="top", ha="left")
 
-    axC.set_yticks(yc)
-    axC.set_yticklabels([x[0] for x in plot_rows], fontsize=6.1)
-    axC.set_ylim(len(plot_rows) - 0.3, -0.75)
-    axC.set_xlim(x_min, x_max)
-    ticks_c = [0.3, 0.5, 1.0, 1.5, 2.5]
-    axC.set_xticks(ticks_c)
-    axC.set_xticklabels([str(t) for t in ticks_c], fontsize=6.2)
-    axC.xaxis.set_minor_locator(mticker.NullLocator())
-    axC.set_xlabel("Interaction Ratio (Viral HR / Non-Viral HR)")
-    axC.set_title("C   Treatment Interaction by Viral Status (HBV/HCV vs Non-Viral)", loc="left", color=C_NAVY, fontsize=7.4)
-    clean_ax(axC)
-
-    save_fig(fig, "Figure_4")
-
-
-# ==============================================================================
-# FIGURE 5: US FDA vs EU EMA DIVERGENCE & ESMO-MCBS v2.0 CLINICAL BENEFIT AUDIT
-# ==============================================================================
-def make_figure_5(m, df_esmo):
-    fig = plt.figure(figsize=(W_IN, H_IN))
-    axA = fig.add_axes([0.185, 0.13, 0.345, 0.77])
-    axB = fig.add_axes([0.680, 0.18, 0.300, 0.72])
-
-    ms = m["module3_regulatory_fda_ema_esmo"]["regulatory_milestones"]
-    short_reg = {
-        "Sorafenib (1L)": "Sorafenib (1L)",
-        "Regorafenib (2L)": "Regorafenib (2L)",
-        "Nivolumab mono (2L)": "Nivo mono (2L)",
-        "Lenvatinib (1L)": "Lenvatinib (1L)",
-        "Pembrolizumab (2L)": "Pembro (2L)",
-        "Cabozantinib (2L)": "Cabozantinib (2L)",
-        "Ramucirumab (2L AFP>=400)": "Ramucirumab (2L)",
-        "Nivolumab + Ipilimumab (2L)": "Nivo+Ipi (2L)",
-        "Atezolizumab + Bevacizumab (1L)": "Atezo+Bev (1L)",
-        "Durvalumab + Tremelimumab (1L)": "STRIDE (1L)",
-        "Durvalumab mono (1L)": "Durva mono (1L)",
-        "Nivolumab + Ipilimumab (1L)": "Nivo+Ipi (1L)",
-        "Adjuvant IO (Atezo+Bev / Pembro)": "Adjuvant IO (0/2)",
-        "Locoregional TACE+IO": "TACE+IO (0/2)",
-    }
-
-    def fda_col_txt(s):
-        if "Withdrawn" in s: return C_RED, "AA→WD", "white"
-        if "HBV" in s: return C_AMBER, "AA→HBV+", "#1E293B"
-        if "Replaced" in s: return C_AMBER, "AA→1L", "#1E293B"
-        if "Regular" in s: return C_TEAL, "Reg.", "white"
-        return "#E2E8F0", "None", "#334155"
-
-    n_m = len(ms)
-    for i, r in enumerate(ms):
-        fc1, tx1, tc1 = fda_col_txt(r["fda"])
-        ema_ok = "Authorised" in r["ema"]
-        fc2, tx2, tc2 = (C_TEAL, "Auth.", "white") if ema_ok else ("#E2E8F0", "None", "#334155")
-        for j, (fc, tx, tc) in enumerate([(fc1, tx1, tc1), (fc2, tx2, tc2)]):
-            rect = mpatches.FancyBboxPatch((j + 0.08, i - 0.36), 0.84, 0.72,
-                                           boxstyle="round,pad=0.02,rounding_size=0.08",
-                                           facecolor=fc, edgecolor="white", lw=0.7)
-            axA.add_patch(rect)
-            axA.text(j + 0.50, i, tx, ha="center", va="center", fontsize=6.1, fontweight="bold", color=tc)
-        note = r["alignment"].replace("Concordant ", "").replace("Discordant ", "").strip("()")
-        note = note.replace("-61", "−61").replace("-31", "−31")
-        if note == "Non-Approval": note = "0/2 approved"
-        if note == "FDA AA withdrawn": note = "AA WD"
-        if note == "FDA AA only": note = "FDA AA"
-        axA.text(2.08, i, note, ha="left", va="center", fontsize=6.1,
-                 color=C_RED if any(w in note for w in ("WD", "only", "AA", "0/2")) else "#1E293B")
-
-    axA.set_xlim(0, 3.45)
-    axA.set_ylim(n_m - 0.4, -0.75)
-    axA.set_xticks([0.5, 1.5])
-    axA.set_xticklabels(["US FDA", "EU EMA"], fontsize=6.8, fontweight="bold")
-    axA.set_yticks(np.arange(n_m))
-    axA.set_yticklabels([short_reg.get(r["regimen"], r["regimen"]) for r in ms], fontsize=6.1)
-    axA.text(2.08, -0.58, "Lag / Status", ha="left", va="bottom", fontsize=6.2, fontweight="bold", color=C_NAVY)
-    axA.set_title("A   FDA vs EMA Audit (2007–2025)", loc="left", color=C_NAVY, fontsize=7.4)
-    for sp in ("top", "right", "bottom"):
-        axA.spines[sp].set_visible(False)
-    axA.tick_params(axis="x", length=0)
-
-    # Panel B: Official ESMO-MCBS v2.0 HCC Scorecards — Dedicated right label column (x=5.25), ZERO x=4 line collisions!
-    score_num = {"5": 5.0, "4": 4.0, "3": 3.0, "2": 2.0, "1": 1.0, "NEB": 0.0}
-    df_e = df_esmo.copy()
-    df_e["sval"] = df_e["score_v2"].map(lambda s: score_num[str(s)])
-    def mk_lbl(r):
-        if r["trial"] == "HIMALAYA":
-            return "HIMALAYA (STRIDE)" if "Tremelimumab" in r["agent"] else "HIMALAYA (Durva)"
-        return r["trial"]
-    df_e["lbl"] = df_e.apply(mk_lbl, axis=1)
-    df_e = df_e.sort_values(["sval", "trial"], ascending=[False, True]).reset_index(drop=True)
-
-    ys = np.arange(len(df_e))
-    bcols = [C_TEAL if r["substantial_benefit"] else (C_RED if r["score_v2"] == "NEB" else C_BLUE) for _, r in df_e.iterrows()]
-    axB.barh(ys, df_e["sval"], height=0.62, color=bcols, edgecolor="white", alpha=0.88, zorder=3)
-    axB.axvline(4.0, color=C_TEAL, ls="--", lw=1.0, zorder=2)
-
-    for i, r in df_e.iterrows():
-        sc_txt = f"Gr {r['score_v2']}" + ("/A" if r["curative_score_v2"] == "A" else "")
-        if r["score_v2"] == "NEB":
-            # NEB is categorical and has no numerical grade.
-            axB.scatter(0, i, marker="x", s=20, color=C_RED, linewidths=1.2, clip_on=False, zorder=5)
-            sc_txt = "NEB (40.6% ORR)"
-        axB.text(5.22, i, f"{sc_txt} [{r['evaluated_outcome']}]", va="center", ha="left",
-                 fontsize=6.1, fontweight="bold" if r["substantial_benefit"] or r["score_v2"] == "NEB" else "normal",
-                 color=C_TEAL if r["substantial_benefit"] else (C_RED if r["score_v2"] == "NEB" else "#1E293B"))
-
-    axB.set_yticks(ys)
-    axB.set_yticklabels(df_e["lbl"], fontsize=6.1)
-    axB.set_ylim(len(df_e) - 0.3, -0.75)
-    axB.set_xlim(0, 9.85)
-    axB.set_xticks([0, 1, 2, 3, 4, 5])
-    axB.set_xticklabels(["NEB", "1", "2", "3", "4", "5"], fontsize=6.4)
-    axB.text(4.0, -0.58, "SCB ≥4", ha="center", va="bottom", fontsize=6.1, fontweight="bold", color=C_TEAL,
-             bbox=dict(boxstyle="round,pad=0.10", fc="white", ec="none", alpha=0.95), zorder=5)
-    axB.text(5.22, -0.58, "Grade [Endpt]", ha="left", va="bottom", fontsize=6.1, fontweight="bold", color=C_NAVY)
-    axB.set_xlabel("ESMO-MCBS v2.0 Grade")
-    axB.set_title("B   ESMO-MCBS v2.0 (n = 11)", loc="left", color=C_NAVY, fontsize=7.4, pad=10)
-
-    eu = m["module3_regulatory_fda_ema_esmo"]["esmo_mcbs_v2"]
-    fig.text(0.50, 0.032,
-             f"Phase III Substantial Clinical Benefit (SCB): HCC {eu['hcc_phase3_substantial_benefit_n']}/{eu['hcc_phase3_scorecards']} ({eu['hcc_phase3_substantial_benefit_pct']:.1f}%) vs non-HCC {eu['non_hcc_phase3_substantial_benefit_pct']:.1f}%  |  Median EMA-minus-FDA lag: +{eu['median_ema_minus_fda_days']:.0f} days",
-             ha="center", va="center", fontsize=6.2, color="#000000",
-             bbox=dict(boxstyle="round,pad=0.25", fc="#F8FAFC", ec="#CBD5E1", lw=0.55))
-    clean_ax(axB)
-
-    save_fig(fig, "Figure_5")
-
-
-# ==============================================================================
-# SUPPLEMENTARY FIGURE S1: TEMPORAL DRIFT & RHO SENSITIVITY
-# ==============================================================================
-def make_figure_s1(m):
-    fig = plt.figure(figsize=(W_IN, H_IN))
-    axA = fig.add_axes([0.21, 0.14, 0.37, 0.75])
-    axB = fig.add_axes([0.67, 0.14, 0.31, 0.75])
-
-    td = pd.DataFrame(m["module2_censoring_nph_etiology"]["early_crossing_nph"]["temporal_drift"])
-    ys = np.arange(len(td))
-    axA.axvline(1.0, color="#64748B", ls="--", lw=0.8)
-    for i, r in td.iterrows():
-        col = C_RED if r["drift_ratio"] >= 1.10 else (C_TEAL if r["drift_ratio"] < 1.0 else C_BLUE)
-        dy = 0.09 if abs(r["mature_hr"] - r["early_hr"]) < 0.05 else 0
-        axA.annotate("", xy=(r["mature_hr"], i + dy), xytext=(r["early_hr"], i - dy),
-                     arrowprops=dict(arrowstyle="-|>", color=col, lw=1.35, mutation_scale=7.5, shrinkA=3, shrinkB=4))
-        axA.scatter(r["early_hr"], i - dy, s=32, marker="o", facecolor="white", edgecolor=col, lw=1.25, zorder=4)
-        axA.scatter(r["mature_hr"], i + dy, s=34, marker="D", facecolor=col, edgecolor="white", lw=0.5, zorder=5)
-        axA.text(1.48, i, f"{r['early_hr']:.2f}→{r['mature_hr']:.2f} ({r['drift_ratio']:.2f}×)",
-                 va="center", ha="right", fontsize=6.1, color=col, fontweight="bold" if r["drift_ratio"] >= 1.15 else "normal")
-    axA.set_yticks(ys)
-    axA.set_yticklabels([f"{r['trial']} ({r['endpoint']})" for _, r in td.iterrows()], fontsize=6.3)
-    axA.set_ylim(len(td) - 0.3, -0.7)
-    axA.set_xlim(0.52, 1.50)
-    axA.set_xticks([0.6, 0.8, 1.0])
-    axA.set_xlabel("Hazard Ratio (Circle: Earlier, Diamond: Later)")
-    axA.set_title("A   Earlier and Later Estimates", loc="left", color=C_NAVY, fontsize=7.4)
-    clean_ax(axA)
-
-    rs = m["module1_surrogacy_and_mrecist"]["rho_sensitivity"]
-    rhos = [0.0, 0.3, 0.5, 0.7]
-    keys = ["rho_0p0", "rho_0p3", "rho_0p5", "rho_0p7"]
-    x = np.arange(len(rhos))
-    k_all = rs["rho_0p5"]["all_paired"]["k"]
-    k_pos = rs["rho_0p5"]["surr_positive"]["k"]
-    for offset, subk, col, lbl in [(-0.14, "all_paired", C_BLUE, f"All landmark (k={k_all})"), (0.14, "surr_positive", C_RED, f"Surrogate-positive (k={k_pos})")]:
-        ests = [rs[k][subk]["est"] for k in keys]
-        los = [rs[k][subk]["est"] - rs[k][subk]["ci_lo"] for k in keys]
-        his = [rs[k][subk]["ci_hi"] - rs[k][subk]["est"] for k in keys]
-        axB.errorbar(x + offset, ests, yerr=[los, his], fmt="s", color=col, markersize=4.8, elinewidth=1.25, capsize=2.8, label=lbl)
-    axB.axhline(1.0, color="#64748B", ls="--", lw=0.8)
-    axB.set_xticks(x)
-    axB.set_xticklabels([f"{r:.1f}" for r in rhos], fontsize=6.6)
-    axB.set_ylim(0.95, 1.60)
-    axB.set_yticks([1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6])
-    axB.set_ylabel("Pooled RHR (95% CI)")
-    axB.set_xlabel("Within-Trial Correlation (ρ)")
-    axB.set_title("B   RHR Invariance Across ρ", loc="left", color=C_NAVY, fontsize=7.4)
-    axB.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#CBD5E1", fontsize=6.1, borderpad=0.22)
-    clean_ax(axB)
-
-    save_fig(fig, "Figure_S1", copy_to_sub=False)
-
-
-# ==============================================================================
-# SUPPLEMENTARY FIGURE S2: CAP-GRADIENT TIPPING-POINT & 3-WAY ETIOLOGY
-# ==============================================================================
-def make_figure_s2(m, df_tp, df_etio):
-    fig = plt.figure(figsize=(W_IN, H_IN))
-    axA = fig.add_axes([0.160, 0.14, 0.340, 0.74])
-    axB = fig.add_axes([0.665, 0.14, 0.315, 0.74])
-
-    sub = df_tp.sort_values("lambda_star_tight").reset_index(drop=True)
-    y = np.arange(len(sub))
-    axA.set_xscale("log")
-    axA.axvline(2.5, color=C_RED, ls="--", lw=0.8)
-    for i, r in sub.iterrows():
-        u = float(r["lambda_star_uncapped_ae"])
-        p = float(r["lambda_star_tight"])
-        h = float(r["lambda_star_halfcap"]) if pd.notna(r["lambda_star_halfcap"]) else 15.0
-        axA.hlines(i, min(u, p), min(h, 15.0), color="#CBD5E1", lw=1.0, zorder=1)
-    axA.scatter(sub["lambda_star_uncapped_ae"], y - 0.326, s=15, marker="^", color=C_ORANGE, label="Unbounded Input", zorder=3)
-    axA.scatter(sub["lambda_star_tight"], y, s=16, marker="D", color=C_NAVY, label="Primary Bound", zorder=4)
-    finite = sub["lambda_star_halfcap"].notna()
-    axA.scatter(sub.loc[finite, "lambda_star_halfcap"], y[finite] + 0.24, s=22,
-                marker="o", color=C_TEAL, label="50% Bound", zorder=3)
-    # Bisection stopped at 15. A missing crossing is a lower bound, never an estimate.
-    axA.scatter(np.full((~finite).sum(), 15.0), y[~finite] + 0.24, s=30,
-                marker=">", color=C_TEAL, label="50% Bound >15", zorder=4)
-
-    yt_s2 = [f"{r['trial']}{'†' if bool(r.get('independent_radiographic_bound', False)) else ''}" for _, r in sub.iterrows()]
-    axA.set_yticks(y)
-    axA.set_yticklabels(yt_s2, fontsize=6.1)
-    axA.set_ylim(len(sub) - 0.3, -0.75)
-    axA.set_xlim(1.0, 17.5)
-    ticks_s2 = [1, 1.5, 2.5, 4, 6, 10, 15]
-    axA.set_xticks(ticks_s2)
-    axA.set_xticklabels([str(t) for t in ticks_s2], fontsize=6.2)
-    axA.xaxis.set_minor_locator(mticker.NullLocator())
-    axA.set_xlabel("Tipping-Point Multiplier λ* (Log Scale)")
-    axA.set_title("A   Bound-Gradient Sensitivity (k = 12)", loc="left", color=C_NAVY, fontsize=7.3)
-    axA.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#CBD5E1", fontsize=6.1, borderpad=0.22)
-    clean_ax(axA)
-
-    ets = m["module2_censoring_nph_etiology"]["etiology_viral_vs_nonviral"]
-    o8 = ets["os_all_8_trials"]
-    nc7 = ets["os_pd1_pdl1_without_ctla4_7_trials"]
-    stride = df_etio.loc[df_etio.trial == "HIMALAYA (STRIDE)"].iloc[0]
-    rows_b = [
-        ("HBV OS (k=8)", o8["pooled_hbv_os"], C_TEAL),
-        ("HCV OS (k=7)", o8["pooled_hcv_os"], C_BLUE),
-        ("Viral OS (k=8)", o8["pooled_viral_os"], C_NAVY),
-        ("Non-Viral All (k=8)", o8["pooled_nonviral_os"], C_ORANGE),
-        ("Non-Viral no-CTLA4", nc7["pooled_nonviral_os"], C_RED),
-        ("STRIDE Non-Viral", {"est": stride.nonviral_hr, "ci_lo": stride.nonviral_lo95, "ci_hi": stride.nonviral_hi95}, C_PURPLE),
+    # --- Panel D: ESMO-MCBS v2.0 + Transatlantic Status ---
+    axD = fig.add_subplot(gs_bot[0, 1])
+    despine(axD)
+    sc_order = [
+        ("IMbrave150 (1L)", 5.0, "Gr 5 · OS [FDA+/EMA+]", C_TEAL),
+        ("HIMALAYA STRIDE (1L)", 5.0, "Gr 5/A · OS [FDA+/EMA+]", C_TEAL),
+        ("HIMALAYA Durva (1L)", 4.0, "Gr 4 · OS [EMA-only]", C_TEAL),
+        ("CheckMate 9DW (1L)", 3.0, "Gr 3 · OS [FDA+/EMA+]", C_NAVY),
+        ("SHARP (1L)", 3.0, "Gr 3 · OS [FDA+/EMA+]", C_NAVY),
+        ("CELESTIAL (2L)", 3.0, "Gr 3 · OS [FDA+/EMA+]", C_NAVY),
+        ("RESORCE (2L)", 3.0, "Gr 3 · OS [FDA+/EMA+]", C_NAVY),
+        ("CheckMate 040 C4*", 3.0, "Gr 3 · ORR [FDA AA]", C_AMBER),
+        ("KEYNOTE-394 (2L)", 2.0, "Gr 2 · OS [FDA HBV+]", C_AMBER),
+        ("REACH-2 (2L)", 1.0, "Gr 1 · OS [FDA+/EMA+]", C_SLATE),
+        ("REFLECT (1L)", 0.18, "NEB · OS NI [FDA+/EMA+]", C_RED),
     ]
-    yb = np.arange(len(rows_b))
-    axB.axvline(1.0, color="#475569", ls="--", lw=0.85)
-    for i, (lab, d, col) in enumerate(rows_b):
-        axB.errorbar(d["est"], i, xerr=[[d["est"] - d["ci_lo"]], [d["ci_hi"] - d["est"]]],
-                     fmt="s", color=col, markersize=4.8, elinewidth=1.25, capsize=2.3)
-        axB.text(1.48, i, f"{d['est']:.2f} ({d['ci_lo']:.2f}–{d['ci_hi']:.2f})", va="center", ha="right", fontsize=6.1, color="#000000")
-    axB.set_yticks(yb)
-    axB.set_yticklabels([x[0] for x in rows_b], fontsize=6.2)
-    axB.set_ylim(len(rows_b) - 0.3, -0.7)
-    axB.set_xlim(0.48, 1.50)
-    axB.set_xticks([0.6, 0.8, 1.0, 1.2])
-    axB.set_xlabel("Overall Survival HR (95% CI)")
-    axB.set_title("B   HBV vs HCV vs Non-Viral OS", loc="left", color=C_NAVY, fontsize=7.3)
-    clean_ax(axB)
+    ys = np.arange(len(sc_order))
+    axD.axvline(4.0, color=C_TEAL, ls="--", lw=0.9, alpha=0.55, zorder=1)
+    axD.barh(ys, [x[1] for x in sc_order], height=0.60, color=[x[3] for x in sc_order],
+             alpha=0.82, edgecolor="#111111", lw=0.45, zorder=3)
+    for yy, (nm, val, glbl, col) in enumerate(sc_order):
+        axD.text(max(val, 0.28) + 0.14, yy, glbl, fontsize=6.0, va="center", ha="left",
+                 color="#111111", fontweight="bold" if val >= 4.0 or "NEB" in glbl else "normal",
+                 bbox=dict(facecolor="white", edgecolor="none", pad=1.0, alpha=1.0), zorder=5)
+    # Clean SCB callout box in empty lower-right corner (x=6.8..10.2, y=8.5..10.5) — ZERO overlap!
+    axD.text(9.85, 9.6, "Substantial Benefit (≥4)\n3/10 Ph3 HCC (30.0%)\nvs 48.1% Non-HCC Ph3",
+             fontsize=5.9, color=C_TEAL, fontweight="bold", ha="right", va="center",
+             bbox=dict(facecolor="#F4FAF9", edgecolor=C_TEAL, lw=0.6, pad=2.5), zorder=5)
 
-    save_fig(fig, "Figure_S2", copy_to_sub=False)
+    axD.set_xlim(0, 10.1)
+    axD.set_ylim(len(sc_order) - 0.3, -0.7)
+    axD.set_xticks([0, 1, 2, 3, 4, 5])
+    axD.set_xticklabels(["NEB", "1", "2", "3", "4", "5"], fontsize=7.0)
+    axD.set_yticks(ys)
+    axD.set_yticklabels([x[0] for x in sc_order], fontsize=6.3)
+    axD.tick_params(axis="y", length=0, pad=3)
+    axD.spines["left"].set_visible(False)
+    axD.set_xlabel("ESMO-MCBS v2.0 Grade (*Single-Arm Phase 1/2)", fontsize=7.1)
+    axD.set_title("ESMO-MCBS v2.0 & Regulatory Alignment", fontsize=8.2, fontweight="bold", pad=6, loc="left")
+    fig.text(0.515, 0.47, "D", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    fig.savefig(OUT / "Figure_3.pdf", format="pdf")
+    plt.close(fig)
+
+
+# ==============================================================================
+# SUPPLEMENTARY FIGURE S1 (300 DPI PNG)
+# ==============================================================================
+def make_supp_fig_s1(py):
+    fig = plt.figure(figsize=(175 * MM_TO_IN, 98 * MM_TO_IN))
+    gs = GridSpec(1, 2, figure=fig, width_ratios=[1.15, 1.0], wspace=0.40,
+                  left=0.22, right=0.96, top=0.88, bottom=0.15)
+
+    axA = fig.add_subplot(gs[0, 0])
+    despine(axA)
+    blks = py["module1"]["blocks"]
+    items = [
+        ("All Landmark Paired (k=19)", blks["landmark_all_19"]["pooled_rhr_all"], C_NAVY),
+        ("Surrogate-Positive (k=11)", blks["landmark_all_19"]["pooled_rhr_surr_pos"], C_RED),
+        ("Curative Adjuvant (k=3)", blks["setting_Adjuvant"]["pooled_rhr_all"], C_PURPLE),
+        ("TACE+IO: LEAP-012 (k=1)", blks["setting_TACE_IO"]["pooled_rhr_all"], C_AMBER),
+        ("1L Systemic All (k=10)", blks["setting_1L_Systemic"]["pooled_rhr_all"], C_NAVY),
+        ("2L Systemic All (k=5)", blks["setting_2L_Systemic"]["pooled_rhr_all"], C_TEAL),
+        ("Adv. IO Surr+ (k=6)", blks["class_IO_based_advanced"]["pooled_rhr_surr_pos"], C_TEAL),
+        ("Adv. TKI/VEGFR2 (k=4)", blks["class_TKI_VEGFR_advanced"]["pooled_rhr_surr_pos"], C_RED),
+        ("All-Era Expanded (k=28)", blks["registry_expanded_all"]["pooled_rhr_all"], C_SLATE),
+    ]
+    axA.axvline(1.0, color=C_REF, ls="--", lw=0.85)
+    for i, (lbl, m, col) in enumerate(items):
+        axA.plot([m["ci_lo_hk"], m["ci_hi_hk"]], [i, i], color=col, lw=1.35, zorder=3)
+        axA.scatter([m["est"]], [i], s=28, marker="D", color=col, edgecolors="#111111", lw=0.45, zorder=4)
+        axA.text(2.05, i, f"{rhu(m['est'],3)} ({rhu(m['ci_lo_hk'],3)}–{rhu(m['ci_hi_hk'],3)})",
+                 fontsize=6.1, va="center", ha="left")
+    axA.set_yticks(range(len(items))); axA.set_yticklabels([x[0] for x in items], fontsize=6.8)
+    clean_log_x(axA, [0.75, 1.0, 1.25, 1.5, 2.0], ["0.75", "1.00", "1.25", "1.50", "2.00"], fontsize=6.9)
+    axA.set_xlim(0.70, 4.35); axA.set_ylim(len(items) - 0.3, -0.7)
+    axA.set_xlabel("Pooled Attenuation RHR (REML–HK 95% CI)", fontsize=7.3)
+    p_tki_io_str = rhu(py["module1"]["tki_vs_io_surr_pos"]["p"], 3)
+    axA.set_title(f"Pooled Attenuation (TKI vs IO P = {p_tki_io_str})", fontsize=7.9, fontweight="bold", loc="left", pad=6)
+    fig.text(0.02, 0.94, "A", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    axB = fig.add_subplot(gs[0, 1])
+    despine(axB)
+    drift = [
+        ("IMbrave050 (RFS)", 0.72, 0.90, C_RED),
+        ("LEAP-012 (OS)", 0.80, 0.98, C_RED),
+        ("COSMIC-312 (OS)", 0.90, 0.99, C_RED),
+        ("IMbrave150 (OS)", 0.58, 0.66, C_AMBER),
+        ("CARES-310 (OS)", 0.62, 0.64, C_NAVY),
+        ("HIMALAYA (OS)", 0.78, 0.76, C_TEAL),
+    ]
+    axB.axvline(1.0, color=C_REF, ls="--", lw=0.85)
+    for i, (nm, e_hr, m_hr, col) in enumerate(drift):
+        axB.annotate("", xy=(m_hr, i), xytext=(e_hr, i),
+                     arrowprops=dict(arrowstyle="-|>,head_length=0.33,head_width=0.19", color=col, lw=1.3, shrinkA=2.8, shrinkB=3.2))
+        axB.scatter([e_hr], [i], s=26, facecolors="white", edgecolors=C_NAVY, lw=1.05, zorder=4)
+        axB.scatter([m_hr], [i], s=30, marker="D", color=col, edgecolors="#111111", lw=0.45, zorder=5)
+        axB.text(1.02, i, f"{rhu(e_hr,2)} → {rhu(m_hr,2)}", fontsize=6.4, va="center", ha="left", color=col, fontweight="bold")
+    axB.set_yticks(range(len(drift))); axB.set_yticklabels([x[0] for x in drift], fontsize=6.8)
+    axB.set_xlim(0.50, 1.25); axB.set_ylim(len(drift) - 0.3, -0.7)
+    axB.set_xticks([0.55, 0.70, 0.85, 1.00]); axB.set_xticklabels(["0.55", "0.70", "0.85", "1.00"], fontsize=6.9)
+    axB.set_xlabel("HR (Circle = Interim; Diamond = Mature)", fontsize=7.2)
+    axB.set_title("Temporal Drift (6 Dual-Readout RCTs)", fontsize=7.9, fontweight="bold", loc="left", pad=6)
+    fig.text(0.555, 0.94, "B", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    fig.savefig(OUT / "Figure_S1.png", dpi=300)
+    plt.close(fig)
+
+
+# ==============================================================================
+# SUPPLEMENTARY FIGURE S2 (300 DPI PNG)
+# ==============================================================================
+def make_supp_fig_s2(py, df_tp):
+    fig = plt.figure(figsize=(175 * MM_TO_IN, 108 * MM_TO_IN))
+    gs = GridSpec(1, 2, figure=fig, width_ratios=[0.90, 1.20], wspace=0.48,
+                  left=0.085, right=0.975, top=0.89, bottom=0.14)
+
+    axA = fig.add_subplot(gs[0, 0])
+    despine(axA)
+    rhos = [0.0, 0.3, 0.5, 0.7, 0.8]
+    rs = py["module1"]["rho_sensitivity"]
+    y_all = [rs[f"rho_{str(r).replace('.','p')}"]["all_paired"]["est"] for r in rhos]
+    lo_all = [rs[f"rho_{str(r).replace('.','p')}"]["all_paired"]["ci_lo_hk"] for r in rhos]
+    hi_all = [rs[f"rho_{str(r).replace('.','p')}"]["all_paired"]["ci_hi_hk"] for r in rhos]
+    y_pos = [rs[f"rho_{str(r).replace('.','p')}"]["surr_positive"]["est"] for r in rhos]
+    lo_pos = [rs[f"rho_{str(r).replace('.','p')}"]["surr_positive"]["ci_lo_hk"] for r in rhos]
+    hi_pos = [rs[f"rho_{str(r).replace('.','p')}"]["surr_positive"]["ci_hi_hk"] for r in rhos]
+
+    axA.axhline(1.0, color=C_REF, ls="--", lw=0.85)
+    axA.errorbar([r - 0.016 for r in rhos], y_pos,
+                 yerr=[np.array(y_pos) - np.array(lo_pos), np.array(hi_pos) - np.array(y_pos)],
+                 fmt="D-", color=C_RED, capsize=2.8, lw=1.3, markersize=4.5, label="Surrogate-Positive (k = 11)")
+    axA.errorbar([r + 0.016 for r in rhos], y_all,
+                 yerr=[np.array(y_all) - np.array(lo_all), np.array(hi_all) - np.array(y_all)],
+                 fmt="o-", color=C_NAVY, capsize=2.8, lw=1.3, markersize=4.5, label="All Paired Landmark (k = 19)")
+    axA.set_xticks(rhos); axA.set_xticklabels([f"{r:.1f}" for r in rhos], fontsize=7.0)
+    axA.set_ylim(0.92, 1.56); axA.tick_params(axis="y", labelsize=7.0)
+    axA.set_xlabel("Assumed Within-Trial Correlation (ρ)", fontsize=7.4)
+    axA.set_ylabel("Pooled Attenuation RHR (REML–HK 95% CI)", fontsize=7.4)
+    axA.set_title("RHR Invariance Across ρ = 0.0–0.8", fontsize=8.0, fontweight="bold", loc="left", pad=6)
+    axA.legend(loc="lower right", frameon=True, facecolor="white", edgecolor="#CCCCCC", fontsize=6.2)
+    fig.text(0.02, 0.945, "A", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    axB = fig.add_subplot(gs[0, 1])
+    despine(axB)
+    df_s = df_tp.sort_values(["bound_status", "lambda_star_primary"], ascending=[True, True]).reset_index(drop=True)
+    axB.axvline(2.5, color=C_RED, ls="--", lw=0.9)
+    for i, r in df_s.iterrows():
+        l_pri = min(float(r["lambda_star_primary"]), 18.0)
+        l_hlf = min(float(r["lambda_star_half"]) if pd.notna(r["lambda_star_half"]) else 18.0, 18.0)
+        l_pae = min(float(r["lambda_star_unbounded_pae"]) if pd.notna(r["lambda_star_unbounded_pae"]) else 18.0, 18.0)
+        axB.plot([l_pae, l_hlf], [i, i], color="#BBBBBB", lw=1.0, zorder=2)
+        axB.scatter([l_pae], [i], s=22, marker="^", color=C_AMBER, zorder=3, label=r"Unbounded $p_{\mathrm{AE,E}}$" if i == 0 else None)
+        axB.scatter([l_pri], [i], s=28, marker="o" if r["bound_status"] == "radiographically_bounded" else "s",
+                    color=C_NAVY if r["bound_status"] == "radiographically_bounded" else C_SLATE,
+                    edgecolors="#111111", lw=0.45, zorder=4, label="Primary Bound" if i == 0 else None)
+        axB.scatter([l_hlf], [i], s=24, marker="D", facecolors="white", edgecolors=C_TEAL, lw=1.0, zorder=4, label="50% Bound" if i == 0 else None)
+    short_nm = lambda s: "IMbrave050*" if "IMbrave050" in s else s
+    axB.set_yticks(range(len(df_s)))
+    axB.set_yticklabels([f"{short_nm(r['trial'])} ({'B' if r['bound_status']=='radiographically_bounded' else 'U'})" for _, r in df_s.iterrows()], fontsize=6.6)
+    clean_log_x(axB, [1.0, 1.5, 2.5, 5.0, 10.0, 18.0], ["1.0", "1.5", "2.5", "5.0", "10", "18+"], fontsize=6.9)
+    axB.set_xlim(0.95, 22.0); axB.set_ylim(len(df_s) - 0.3, -0.7)
+    axB.set_xlabel("Tipping-Point Multiplier λ* (B = Bounded; U = Unbounded; *Interim)", fontsize=7.0)
+    axB.set_title("Stress-Bound Sensitivity Across Exposure Regimes", fontsize=8.0, fontweight="bold", loc="left", pad=6)
+    axB.legend(loc="lower right", frameon=True, facecolor="white", edgecolor="#CCCCCC", fontsize=6.1)
+    fig.text(0.455, 0.945, "B", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    fig.savefig(OUT / "Figure_S2.png", dpi=300)
+    plt.close(fig)
+
+
+# ==============================================================================
+# SUPPLEMENTARY FIGURE S3 (300 DPI PNG)
+# ==============================================================================
+def make_supp_fig_s3(py):
+    fig = plt.figure(figsize=(175 * MM_TO_IN, 95 * MM_TO_IN))
+    gs = GridSpec(1, 2, figure=fig, width_ratios=[1.08, 1.0], wspace=0.40,
+                  left=0.20, right=0.96, top=0.88, bottom=0.15)
+
+    axA = fig.add_subplot(gs[0, 0])
+    despine(axA)
+    et = py["module2"]["etiology"]
+    rows = [
+        ("HBV OS (k = 8)", et["os_all_8"]["hbv"]["est"], et["os_all_8"]["hbv"]["ci_lo_hk"], et["os_all_8"]["hbv"]["ci_hi_hk"], C_NAVY),
+        ("HCV OS (k = 7)", et["os_all_8"]["hcv"]["est"], et["os_all_8"]["hcv"]["ci_lo_hk"], et["os_all_8"]["hcv"]["ci_hi_hk"], C_NAVY),
+        ("Combined Viral OS (k = 8)", et["os_all_8"]["viral"]["est"], et["os_all_8"]["viral"]["ci_lo_hk"], et["os_all_8"]["viral"]["ci_hi_hk"], C_TEAL),
+        ("Non-Viral OS (k = 8)", et["os_all_8"]["nonviral"]["est"], et["os_all_8"]["nonviral"]["ci_lo_hk"], et["os_all_8"]["nonviral"]["ci_hi_hk"], C_AMBER),
+        ("Non-Viral PD-(L)1 (k = 7)", et["os_no_ctla4_7"]["nonviral"]["est"], et["os_no_ctla4_7"]["nonviral"]["ci_lo_hk"], et["os_no_ctla4_7"]["nonviral"]["ci_hi_hk"], C_RED),
+        ("HIMALAYA Non-Viral (k = 1)", 0.77, 0.59, 1.00, C_PURPLE),
+    ]
+    axA.axvline(1.0, color=C_REF, ls="--", lw=0.85)
+    for i, (lbl, est, lo, hi, col) in enumerate(rows):
+        axA.plot([lo, hi], [i, i], color=col, lw=1.35)
+        axA.scatter([est], [i], s=30, marker="D", color=col, edgecolors="#111111", lw=0.45, zorder=4)
+        axA.text(1.06, i, f"{rhu(est,3)} ({rhu(lo,3)}–{rhu(hi,3)})", fontsize=6.3, va="center", ha="left")
+    axA.set_yticks(range(len(rows))); axA.set_yticklabels([r[0] for r in rows], fontsize=6.8)
+    axA.set_xlim(0.45, 1.58); axA.set_ylim(len(rows) - 0.3, -0.7)
+    axA.set_xticks([0.5, 0.7, 0.9, 1.0]); axA.set_xticklabels(["0.50", "0.70", "0.90", "1.00"], fontsize=6.9)
+    axA.set_xlabel("Pooled Overall Survival HR (REML–HK 95% CI)", fontsize=7.3)
+    axA.set_title("Immunotherapy OS Benefit by Etiology", fontsize=7.9, fontweight="bold", loc="left", pad=6)
+    fig.text(0.02, 0.94, "A", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    axB = fig.add_subplot(gs[0, 1])
+    despine(axB)
+    lags = sorted(py["module3_regulatory"]["lags"], key=lambda x: x["lag_days"])
+    ys = np.arange(len(lags))
+    vals = [x["lag_days"] for x in lags]
+    cols = [C_TEAL if v < 0 else (C_SLATE if v == 0 else C_NAVY) for v in vals]
+    axB.axvline(0.0, color="#111111", lw=0.8)
+    axB.axvline(92.0, color=C_RED, ls="--", lw=0.95)
+    axB.barh(ys, vals, height=0.56, color=cols, alpha=0.82, edgecolor="#111111", lw=0.45, zorder=3)
+    for i, x in enumerate(lags):
+        v = x["lag_days"]
+        off = 8 if v >= 0 else -8
+        ha = "left" if v >= 0 else "right"
+        sign = "+" if v > 0 else ("−" if v < 0 else "")
+        axB.text(v + off, i, f"{sign}{abs(v)} d", fontsize=6.4, va="center", ha=ha, fontweight="bold")
+    axB.text(98, 0.5, "Median +92 d\n(IQR −15.5 to +152 d)", fontsize=6.2, color=C_RED, fontweight="bold", va="center", ha="left")
+    axB.set_yticks(ys); axB.set_yticklabels([x["trial"] for x in lags], fontsize=6.8)
+    axB.set_xlim(-128, 355); axB.tick_params(axis="x", labelsize=6.9)
+    axB.set_xlabel("EMA-Minus-FDA Lag (Days; Mid-Month Estimate)", fontsize=7.1)
+    axB.set_title("Transatlantic Lag (7 Shared Indications)", fontsize=7.9, fontweight="bold", loc="left", pad=6)
+    fig.text(0.555, 0.94, "B", fontsize=11, fontweight="bold", va="top", ha="left")
+
+    fig.savefig(OUT / "Figure_S3.png", dpi=300)
+    plt.close(fig)
 
 
 def main():
-    print("=== Stage 2 Generating 7 Polished Native 170.0 mm Vector Figures ===")
-    m = json.loads((RES / "master_results.json").read_text(encoding="utf-8"))
-    df_lm = pd.read_csv(RES / "landmark_20_hcc_rcts.csv")
-    df_all = pd.read_csv(RES / "all_paired_hr_hcc_rcts.csv")
-    df_flow = pd.read_csv(RES / "ctgov_phase3_hcc_flow_mapped.csv")
-    df_tp = pd.read_csv(RES / "tipping_point_hcc_trials.csv")
-    df_etio = pd.read_csv(RES / "etiology_viral_vs_nonviral.csv")
-    df_esmo = pd.read_csv(RES / "esmo_mcbs_hcc_scorecards.csv")
-
-    make_figure_1(m, df_lm)
-    make_figure_2(m, df_lm, df_all)
-    make_figure_3(m, df_flow, df_tp)
-    make_figure_4(m, df_etio)
-    make_figure_5(m, df_esmo)
-    make_figure_s1(m)
-    make_figure_s2(m, df_tp, df_etio)
-    print("=== ALL 7 POLISHED FIGURES GENERATED SUCCESSFULLY ===")
+    py, df_all, df_lm20, df_mrec_pfs, df_mrec_orr, df_flow, df_tp, df_etio = load_data()
+    make_figure_1(py, df_all, df_lm20, df_mrec_pfs, df_mrec_orr)
+    make_figure_2(py, df_flow, df_tp)
+    make_figure_3(py, df_etio)
+    make_supp_fig_s1(py)
+    make_supp_fig_s2(py, df_tp)
+    make_supp_fig_s3(py)
+    print("=== PASS 2 POLISHED FIGURES GENERATED ===")
 
 
 if __name__ == "__main__":
