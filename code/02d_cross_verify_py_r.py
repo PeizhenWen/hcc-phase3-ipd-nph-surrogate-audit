@@ -3,9 +3,9 @@
 Article 13 (A13) — Python 3.10 vs R 4.5.3 Machine-Precision Cross-Verification
 & Single-Step Decimal ROUND_HALF_UP Stats Ledger Generator
 ==============================================================================
-Compares every overlapping statistic between python_fullprec_raw.json and
-r453_independent_verify.json at full double precision (tolerance < 1e-6), checks ZERO NaN/Inf,
-and emits stats_ledger.json with exact single-step Decimal ROUND_HALF_UP values.
+Compares every overlapping statistic between v32_python_raw.json and
+v32_r453_raw.json at full double precision (tolerance < 1e-6), checks ZERO NaN/Inf,
+and emits v32_stats_ledger.json with exact single-step Decimal ROUND_HALF_UP values.
 """
 from __future__ import annotations
 
@@ -42,8 +42,8 @@ def check_no_nan(obj, path="root"):
 
 
 def main():
-    py = json.loads((RES / "python_fullprec_raw.json").read_text(encoding="utf-8"))
-    r4 = json.loads((RES / "r453_independent_verify.json").read_text(encoding="utf-8"))
+    py = json.loads((RES / "v32_python_raw.json").read_text(encoding="utf-8"))
+    r4 = json.loads((RES / "v32_r453_raw.json").read_text(encoding="utf-8"))
 
     bad_py = check_no_nan(py, "python")
     bad_r4 = check_no_nan(r4, "r453")
@@ -72,6 +72,9 @@ def main():
         if p_blk["surrogacy_ivw"] is not None:
             for f in ("alpha", "beta", "beta_ci_lo", "beta_ci_hi", "beta_p", "weighted_r2", "predictive_q2_loo", "beta_eiv"):
                 cmp(f"M1.{bk}.ivw.{f}", p_blk["surrogacy_ivw"][f], r_blk["surrogacy_ivw"][f], tol=1e-5)
+            if p_blk["surrogacy_ivw"].get("beta_eiv_corr"):
+                for rk_e in ("rho_0p0", "rho_0p3", "rho_0p5", "rho_0p7"):
+                    cmp(f"M1.{bk}.ivw.beta_eiv_corr.{rk_e}", p_blk["surrogacy_ivw"]["beta_eiv_corr"][rk_e], r_blk["surrogacy_ivw"]["beta_eiv_corr"][rk_e], tol=1e-5)
             # STE grid spacing is 0.0001 on log scale -> ~0.0002 on HR scale
             cmp(f"M1.{bk}.ivw.ste_hr", p_blk["surrogacy_ivw"]["ste_hr"], r_blk["surrogacy_ivw"]["ste_hr"], tol=1e-3)
 
@@ -87,12 +90,24 @@ def main():
         for f in ("ratio", "df", "p"):
             cmp(f"M1.{ck}.{f}", py["module1"][ck][f], r4[ck][f], tol=1e-6)
 
-    # 4. mRECIST PFS (rho 0.70/0.85/0.90) & ORR
+    # 3b. COSMIC-312 Yau 2024 OS HR 0.98 sensitivity
+    p_c98 = py["module1"]["cosmic312_pub098_sensitivity"]
+    r_c98 = r4["cosmic312_pub098_sensitivity"]
+    for subk in ("pooled_rhr_all", "pooled_rhr_surr_pos"):
+        for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk"):
+            cmp(f"M1.cosmic98.{subk}.{f}", p_c98[subk][f], r_c98[subk][f], tol=1e-5)
+    for f in ("beta", "weighted_r2", "predictive_q2_loo", "beta_eiv", "ste_hr"):
+        cmp(f"M1.cosmic98.ivw.{f}", p_c98["surrogacy_ivw"][f], r_c98["surrogacy_ivw"][f], tol=1e-3 if f == "ste_hr" else 1e-5)
+
+    # 4. mRECIST PFS (rho 0.70/0.85/0.90) & ORR (+ paired correlation sensitivities)
     for rk in ("rho_0p70", "rho_0p85", "rho_0p90"):
         for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk", "ci_lo_mkh", "ci_hi_mkh"):
             cmp(f"M1.mrecist_pfs.{rk}.{f}", py["module1"]["mrecist_pfs"]["pooled"][rk][f], r4["mrecist_pfs"][rk][f], tol=1e-5)
     for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk"):
         cmp(f"M1.mrecist_orr.{f}", py["module1"]["mrecist_orr"]["pooled"][f], r4["mrecist_orr"][f], tol=1e-5)
+    for sk in ("paired_rho_0p50", "paired_rho_0p70", "nested_maximal"):
+        for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk"):
+            cmp(f"M1.mrecist_orr_sens.{sk}.{f}", py["module1"]["mrecist_orr"]["pooled_sensitivities"][sk][f], r4["mrecist_orr_sens"][sk][f], tol=1e-5)
 
     # 5. Participant flow
     cmp("M2.flow.wd_ol_median", py["module2"]["flow"]["wd_ol_median"], r4["flow"]["wd_ol_median"], tol=1e-9)
@@ -105,7 +120,7 @@ def main():
     cmp("M2.flow.ltfu_mw_p", py["module2"]["flow"]["ltfu_mw_p"], r4["flow"]["ltfu_mw_p"], tol=1e-9)
 
     # 6. All 12 Tipping-Point Stress Bounds (primary, half, delta_ae, unbounded_pae)
-    for pt, rt in zip(py["module2"]["tipping_point_stress_bounds"]["trials"], r4["tipping_point"]):
+    for pt, rt in zip(py["module2"]["tipping_point_v32"]["trials"], r4["tipping_point"]):
         assert pt["trial"] == rt["trial"]
         for f in ("f_primary_pct", "lambda_star_primary", "lambda_star_half", "lambda_star_delta_ae_bound", "lambda_star_unbounded_pae"):
             cmp(f"M2.tp.{pt['trial']}.{f}", pt[f], rt[f], tol=1e-6)
@@ -169,12 +184,12 @@ def main():
                     "lambda_star_unbounded_pae": d_rhu(t["lambda_star_unbounded_pae"], 2),
                     "tips_lam_2p5": t["tips_lam_2p5"],
                 }
-                for t in py["module2"]["tipping_point_stress_bounds"]["trials"]
+                for t in py["module2"]["tipping_point_v32"]["trials"]
             ],
         },
     }
-    (RES / "stats_ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False), encoding="utf-8")
-    print("=== stats_ledger.json WRITTEN SUCCESSFULLY ===")
+    (RES / "v32_stats_ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False), encoding="utf-8")
+    print("=== v32_stats_ledger.json WRITTEN SUCCESSFULLY ===")
 
 
 if __name__ == "__main__":

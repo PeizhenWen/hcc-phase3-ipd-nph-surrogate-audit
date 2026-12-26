@@ -123,6 +123,18 @@ wls_surrogacy <- function(log_s, log_o, w, se_x) {
   var_u <- sum(w * se_x^2) / sw
   rel <- if (var_x_obs > var_u + 1e-8) (var_x_obs - var_u) / var_x_obs else NA_real_
   beta_eiv <- if (!is.na(rel)) beta / rel else NA_real_
+  beta_eiv_corr <- NULL
+  if (!is.na(rel)) {
+    cov_xy_obs <- sum(w * (log_s - xb) * (log_o - yb)) / sw
+    se_y_est <- 1.0 / sqrt(w)
+    cov_uv_unit <- sum(w * se_x * se_y_est) / sw
+    beta_eiv_corr <- list(
+      rho_0p0 = (cov_xy_obs - 0.0 * cov_uv_unit) / (var_x_obs - var_u),
+      rho_0p3 = (cov_xy_obs - 0.3 * cov_uv_unit) / (var_x_obs - var_u),
+      rho_0p5 = (cov_xy_obs - 0.5 * cov_uv_unit) / (var_x_obs - var_u),
+      rho_0p7 = (cov_xy_obs - 0.7 * cov_uv_unit) / (var_x_obs - var_u)
+    )
+  }
 
   # Burzykowski-Buyse STE
   w_norm <- w / mean(w)
@@ -155,11 +167,13 @@ wls_surrogacy <- function(log_s, log_o, w, se_x) {
     alpha = alpha, beta = beta,
     beta_ci_lo = beta - t_crit * se_b, beta_ci_hi = beta + t_crit * se_b,
     beta_p = p_b, measurement_reliability = rel, beta_eiv = beta_eiv,
+    beta_eiv_corr = beta_eiv_corr,
     weighted_r2 = r2, predictive_q2_loo = q2, ste_hr = ste_hr
   )
 }
 
 tipping_point_r <- function(hr, se, f_pct) {
+  if (is.na(f_pct) || !is.finite(f_pct)) return(NA_real_)
   f <- max(0.0, min(f_pct / 100.0, 0.45))
   fn <- function(lam) {
     mult <- 1.0 + f * (lam - 1.0)
@@ -172,13 +186,13 @@ tipping_point_r <- function(hr, se, f_pct) {
 }
 
 # --- LOAD FULL-PRECISION DATASETS ---
-df_all <- read.csv(file.path(res_dir, "all_28_paired_fullprec.csv"), stringsAsFactors = FALSE)
+df_all <- read.csv(file.path(res_dir, "v32_all_28_paired_fullprec.csv"), stringsAsFactors = FALSE)
 df_lm  <- df_all[df_all$source_tier == "Landmark Core", ]
-df_mrec_pfs <- read.csv(file.path(res_dir, "mrecist_pfs_fullprec.csv"), stringsAsFactors = FALSE)
-df_mrec_orr <- read.csv(file.path(res_dir, "mrecist_orr_fullprec.csv"), stringsAsFactors = FALSE)
-df_flow <- read.csv(file.path(res_dir, "participant_flow_fullprec.csv"), stringsAsFactors = FALSE)
-df_tp   <- read.csv(file.path(res_dir, "tipping_point_fullprec.csv"), stringsAsFactors = FALSE)
-df_etio <- read.csv(file.path(res_dir, "etiology_fullprec.csv"), stringsAsFactors = FALSE)
+df_mrec_pfs <- read.csv(file.path(res_dir, "v32_mrecist_pfs_fullprec.csv"), stringsAsFactors = FALSE)
+df_mrec_orr <- read.csv(file.path(res_dir, "v32_mrecist_orr_fullprec.csv"), stringsAsFactors = FALSE)
+df_flow <- read.csv(file.path(res_dir, "v32_participant_flow_fullprec.csv"), stringsAsFactors = FALSE)
+df_tp   <- read.csv(file.path(res_dir, "v32_tipping_point_fullprec.csv"), stringsAsFactors = FALSE)
+df_etio <- read.csv(file.path(res_dir, "v32_etiology_fullprec.csv"), stringsAsFactors = FALSE)
 
 # Normalize booleans read from CSV
 to_bool <- function(v) tolower(as.character(v)) == "true"
@@ -233,13 +247,26 @@ io_a <- blocks_r$class_IO_based_advanced$pooled_rhr_all
 tk_a <- blocks_r$class_TKI_VEGFR_advanced$pooled_rhr_all
 contrast_all_r <- welch_contrast(tk_a$est_log, tk_a$se_log_hk, tk_a$k, io_a$est_log, io_a$se_log_hk, io_a$k)
 
-# mRECIST PFS & ORR
+# COSMIC-312 Yau 2024 OS HR 0.98 sensitivity
+df_c98 <- df_lm
+idx_c <- which(df_c98$trial == "COSMIC-312")
+df_c98$os_hr[idx_c] <- 0.98
+df_c98$rhr[idx_c] <- 0.98 / df_c98$surr_hr[idx_c]
+cosmic98_r <- run_block_r(df_c98)
+
+# mRECIST PFS & ORR (including paired within-patient correlation sensitivities)
 mrec_pfs_r <- list(
   rho_0p70 = meta_reml_hk(log(df_mrec_pfs$ratio), df_mrec_pfs$se_rho070),
   rho_0p85 = meta_reml_hk(log(df_mrec_pfs$ratio), df_mrec_pfs$se_rho085),
   rho_0p90 = meta_reml_hk(log(df_mrec_pfs$ratio), df_mrec_pfs$se_rho090)
 )
 mrec_orr_r <- meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), df_mrec_orr$se_log_rr)
+mrec_orr_sens_r <- list(
+  independent = mrec_orr_r,
+  paired_rho_0p50 = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), df_mrec_orr$se_log_rr_rho50),
+  paired_rho_0p70 = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), df_mrec_orr$se_log_rr_rho70),
+  nested_maximal = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), df_mrec_orr$se_log_rr_nested)
+)
 
 # Participant flow non-parametric tests
 ol_wd <- df_flow$delta_wd_pp[df_flow$masking == "Open-Label" & df_flow$has_wd]
@@ -341,8 +368,10 @@ out_r <- list(
   rho_sensitivity = rho_sens_r,
   tki_vs_io_surr_pos = contrast_pos_r,
   tki_vs_io_all = contrast_all_r,
+  cosmic312_pub098_sensitivity = cosmic98_r,
   mrecist_pfs = mrec_pfs_r,
   mrecist_orr = mrec_orr_r,
+  mrecist_orr_sens = mrec_orr_sens_r,
   flow = list(
     wd_ol_median = median(ol_wd), wd_bl_median = median(bl_wd),
     wd_mw_asymp_p = wd_mw$p.value, wd_mw_exact_p = wd_mw_uncorr$p.value, wd_welch_p = wd_wt$p.value,
@@ -360,5 +389,5 @@ out_r <- list(
 )
 
 # CRITICAL: digits = NA preserves full IEEE-754 double precision!
-write_json(out_r, file.path(res_dir, "r453_independent_verify.json"), digits = NA, na = "null", auto_unbox = TRUE, pretty = TRUE)
-cat("=== R 4.5.3 INDEPENDENT VERIFICATION WRITTEN TO r453_independent_verify.json (digits = NA) ===\n")
+write_json(out_r, file.path(res_dir, "v32_r453_raw.json"), digits = NA, na = "null", auto_unbox = TRUE, pretty = TRUE)
+cat("=== R 4.5.3 INDEPENDENT VERIFICATION WRITTEN TO v32_r453_raw.json (digits = NA) ===\n")
