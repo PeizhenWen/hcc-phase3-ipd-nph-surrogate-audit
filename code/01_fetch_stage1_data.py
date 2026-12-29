@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 1 public-data acquisition for Article 13 (H02).
+"""Stage 1 public-data acquisition for the Phase III HCC surrogate audit.
 
 Downloads (all instant-open, sanctioned endpoints only):
 1. EU EMA EPAR medicines report (JSON + XLSX) and post-authorisation report (JSON).

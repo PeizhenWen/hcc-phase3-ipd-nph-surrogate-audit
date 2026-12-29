@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Full-Precision Quantitative Pipeline for Surrogacy and Informative-Censoring Audit (Python 3.10)
+Phase III HCC Surrogate & Censoring Audit — Quantitative Pipeline (Python 3.10 Engine)
 =================================================================================
-Computes full-precision surrogacy, participant-flow, and stress-bound estimates for dual-engine verification:
+Fixes ALL Court-2 G2B-08 P0 defects and expands dual-engine verification:
   1. Setting- & drug-class-stratified REML + Hartung-Knapp (and modified-HKSJ
      truncation max(1, q_HK/df) + DerSimonian-Laird sensitivities) of
      ln(HR_OS) - ln(HR_surr) across rho in {0.0, 0.3, 0.5, 0.7, 0.8}.
@@ -152,6 +152,57 @@ def meta_reml_hk(y_in, se_in) -> dict | None:
     }
 
 
+def reml_metareg(y_in, se_in, X_in, col_names: list[str]) -> dict:
+    """Exact REML meta-regression with Hartung-Knapp (knha) and modified HKSJ (mKH) inference."""
+    y = np.asarray(y_in, dtype=float)
+    v = np.asarray(se_in, dtype=float) ** 2
+    X = np.asarray(X_in, dtype=float)
+    n, p = X.shape
+    df = n - p
+
+    def nll(tau2: float) -> float:
+        vi = v + tau2
+        w = 1.0 / vi
+        XtW = X.T * w
+        XtWX = XtW @ X
+        beta = np.linalg.solve(XtWX, XtW @ y)
+        r = y - X @ beta
+        _, logdet = np.linalg.slogdet(XtWX)
+        return 0.5 * (float(np.sum(np.log(vi))) + float(logdet) + float(np.sum(w * r * r)))
+
+    tau_max = max(2.0, float(np.var(y, ddof=1)) * 10.0)
+    opt = minimize_scalar(nll, bounds=(0.0, tau_max), method="bounded", options={"xatol": 1e-13})
+    t_opt = float(opt.x) if opt.success else 0.0
+    tau2 = 0.0 if nll(0.0) <= nll(t_opt) else t_opt
+    w = 1.0 / (v + tau2)
+    XtW = X.T * w
+    XtWX_inv = np.linalg.inv(XtW @ X)
+    beta = XtWX_inv @ (XtW @ y)
+    r = y - X @ beta
+    q_hk = float(np.sum(w * r * r)) / df
+    se_hk = np.sqrt(np.maximum(np.diag(XtWX_inv) * q_hk, 0.0))
+    se_mkh = np.sqrt(np.maximum(np.diag(XtWX_inv) * max(1.0, q_hk), 0.0))
+    t_crit = float(stats.t.ppf(0.975, df))
+    coefs = {}
+    for idx, cname in enumerate(col_names):
+        b = float(beta[idx])
+        sh, smk = float(se_hk[idx]), float(se_mkh[idx])
+        ph = float(2.0 * (1.0 - stats.t.cdf(abs(b) / sh, df))) if sh > 0 else 1.0
+        pm = float(2.0 * (1.0 - stats.t.cdf(abs(b) / smk, df))) if smk > 0 else 1.0
+        coefs[cname] = {
+            "beta": b, "ratio": math.exp(b),
+            "se_hk": sh, "ci_lo_hk": math.exp(b - t_crit * sh), "ci_hi_hk": math.exp(b + t_crit * sh), "p_hk": ph,
+            "se_mkh": smk, "ci_lo_mkh": math.exp(b - t_crit * smk), "ci_hi_mkh": math.exp(b + t_crit * smk), "p_mkh": pm,
+        }
+    return {"k": int(n), "p": int(p), "df": int(df), "tau2_reml": tau2, "q_hk_scale": q_hk, "coefs": coefs}
+
+
+def clopper_pearson_ci(k: int, n: int) -> dict:
+    lo = 0.0 if k == 0 else float(stats.beta.ppf(0.025, k, n - k + 1))
+    hi = 1.0 if k == n else float(stats.beta.ppf(0.975, k + 1, n - k))
+    return {"k": int(k), "n": int(n), "pct": 100.0 * k / n, "ci_lo_pct": 100.0 * lo, "ci_hi_pct": 100.0 * hi}
+
+
 def welch_log_contrast(est_a: float, se_a: float, k_a: int, est_b: float, se_b: float, k_b: int) -> dict:
     diff = float(est_a - est_b)
     se = math.sqrt(se_a ** 2 + se_b ** 2)
@@ -206,12 +257,22 @@ def weighted_surrogate_regression(log_surr, log_os, weights, se_log_x=None, n_bo
 
     reliability = None
     beta_eiv = None
+    beta_eiv_corr = {}
     if sx is not None:
         var_x_obs = var_x / sw
         var_u = float(np.sum(w * sx ** 2)) / sw
         if var_x_obs > var_u + 1e-8:
             reliability = (var_x_obs - var_u) / var_x_obs
             beta_eiv = beta / reliability
+            # Correlated measurement-error sensitivity: Cov(u, v) = rho * SE_x * SE_y
+            # Under IVW weights w = 1/SE_y^2, E_w[SE_x * SE_y] = sum(w * sx / sqrt(w)) / sw
+            cov_xy_obs = cov_xy / sw
+            se_y_est = 1.0 / np.sqrt(w)
+            cov_uv_unit = float(np.sum(w * sx * se_y_est)) / sw
+            for rho_e in (0.0, 0.3, 0.5, 0.7):
+                beta_eiv_corr[f"rho_{str(rho_e).replace('.', 'p')}"] = float(
+                    (cov_xy_obs - rho_e * cov_uv_unit) / (var_x_obs - var_u)
+                )
 
     # Exact Burzykowski-Buyse STE
     w_norm = w / float(np.mean(w))
@@ -282,6 +343,7 @@ def weighted_surrogate_regression(log_surr, log_os, weights, se_log_x=None, n_bo
         "beta_ci_lo": beta - t_crit * se_b, "beta_ci_hi": beta + t_crit * se_b,
         "beta_p": p_b,
         "beta_eiv": beta_eiv,
+        "beta_eiv_corr": beta_eiv_corr if beta_eiv_corr else None,
         "beta_eiv_ci_lo": float(np.percentile(boot_eiv, 2.5)) if boot_eiv else None,
         "beta_eiv_ci_hi": float(np.percentile(boot_eiv, 97.5)) if boot_eiv else None,
         "measurement_reliability": reliability,
@@ -294,8 +356,8 @@ def weighted_surrogate_regression(log_surr, log_os, weights, se_log_x=None, n_bo
     }
 
 
-def tipping_point_exact(hr: float, se_loghr: float, f_bound: float) -> dict | None:
-    """Delta-adjusted exponential-mixture informative-censoring stress bound (exact bisection)."""
+def tipping_point_exact(hr: float, se_loghr: float, f_bound: float, c_var: float = 0.25) -> dict | None:
+    """Delta-adjusted exponential-mixture informative-censoring stress scenario (exact bisection)."""
     if hr >= 1.0 or (math.log(hr) + Z975 * se_loghr) >= 0.0:
         return None
     f = max(0.0, min(float(f_bound), 0.45))
@@ -303,7 +365,7 @@ def tipping_point_exact(hr: float, se_loghr: float, f_bound: float) -> dict | No
     def eval_lam(lam: float):
         mult = 1.0 + f * (lam - 1.0)
         log_hr_a = math.log(hr) + math.log(max(mult, 1e-12))
-        se_a = se_loghr * math.sqrt(1.0 + 0.25 * f * ((lam - 1.0) ** 2) / max(mult, 1.0))
+        se_a = se_loghr * math.sqrt(1.0 + c_var * f * ((lam - 1.0) ** 2) / max(mult, 1.0))
         u_log = log_hr_a + Z975 * se_a
         return u_log, math.exp(log_hr_a), math.exp(u_log)
 
@@ -382,7 +444,7 @@ def verify_censoring_sources(ct_by_nct, abstracts, labels, pmc_arts):
 
 
 def main():
-    print("=== Full-Precision Surrogacy and Censoring Audit Pipeline ===")
+    print("=== Phase III HCC Surrogate & Censoring Audit Python Pipeline ===")
     cat, ct_by_nct, abstracts, labels, drugsfda, ema_recs, esmo_recs, pmc_arts = orig02.load_raw_sources()
 
     # Runtime verification of all curated numbers
@@ -534,7 +596,7 @@ def main():
         "registry_expanded_no_cik_outlier": run_block(df_all_paired[df_all_paired["nct"] != "NCT00699816"], f"All-Era Excluding CIK Outlier (k={len(df_all_paired)-1})"),
     }
 
-    # Expanded rho grid INCLUDING rho = 0.8 (sensitivity grid)
+    # Expanded rho grid INCLUDING rho = 0.8 (per G2B-08!)
     rho_sens = {}
     pos_lm = df_lm_paired[df_lm_paired["surr_sig_pos"]]
     for rho in (0.0, 0.3, 0.5, 0.7, 0.8):
@@ -570,6 +632,179 @@ def main():
     df_leap_sens.loc[i_l, "rhr_se_rho05"] = math.sqrt(max(se_lo**2 + se_ls**2 - 2.0*0.5*se_lo*se_ls, 1e-12))
     leap_sens_block = run_block(df_leap_sens, "Landmark k=19 using LEAP-002 CT.gov cut")
 
+    # COSMIC-312 peer-reviewed final OS HR 0.98 (Yau et al., 2024; identical 96% CI 0.78-1.24) sensitivity
+    # Uses deterministic WLS/REML (n_boot=0) so global RNG stream for CheckMate 9DW bootstrap stays strictly invariant!
+    df_cosmic98 = df_lm_paired.copy()
+    i_c = df_cosmic98.index[df_cosmic98["trial"] == "COSMIC-312"]
+    df_cosmic98.loc[i_c, "os_hr"] = 0.98
+    df_cosmic98.loc[i_c, "rhr"] = 0.98 / df_cosmic98.loc[i_c, "surr_hr"]
+    c98_pos = df_cosmic98[df_cosmic98["surr_sig_pos"]]
+    cosmic98_sens_block = {
+        "label": "Landmark k=19 using COSMIC-312 Yau 2024 OS HR 0.98",
+        "n_trials": int(len(df_cosmic98)),
+        "pooled_rhr_all": meta_reml_hk(np.log(df_cosmic98["rhr"].astype(float)), df_cosmic98["rhr_se_rho05"].astype(float)),
+        "pooled_rhr_surr_pos": meta_reml_hk(np.log(c98_pos["rhr"].astype(float)), c98_pos["rhr_se_rho05"].astype(float)),
+        "surrogacy_ivw": weighted_surrogate_regression(
+            np.log(df_cosmic98["surr_hr"].astype(float)), np.log(df_cosmic98["os_hr"].astype(float)),
+            1.0 / (df_cosmic98["os_se"].astype(float) ** 2), se_log_x=df_cosmic98["surr_se"].astype(float), n_boot=0
+        ),
+    }
+
+    # --- SURROGACY & META-REGRESSION SENSITIVITIES (deterministic, zero RNG perturbation) ---
+    # 1. Formal line-adjusted REML-HK meta-regression across advanced trials (k=15 all; k=10 Surr+)
+    df_adv = df_lm_paired[df_lm_paired["setting"].isin(["1L_Systemic", "2L_Systemic"])].copy()
+    df_adv["is_antiangio"] = (~df_adv["drug_class"].str.contains("IO")).astype(float)
+    df_adv["is_io_combo"] = (df_adv["drug_class"].str.contains("IO") & (df_adv["drug_class"].str.contains("VEGF") | df_adv["drug_class"].str.contains("TKI"))).astype(float)
+    df_adv["is_2l"] = (df_adv["setting"] == "2L_Systemic").astype(float)
+    df_adv_pos = df_adv[df_adv["surr_sig_pos"]].copy()
+
+    def _run_metareg_suite(sub: pd.DataFrame) -> dict:
+        y_m = np.log(sub["rhr"].astype(float).values)
+        s_m = sub["rhr_se_rho05"].astype(float).values
+        ones = np.ones(len(sub))
+        return {
+            "unadjusted_antiangio": reml_metareg(y_m, s_m, np.column_stack([ones, sub["is_antiangio"].values]), ["intercept", "antiangio_vs_io"]),
+            "line_adjusted_antiangio": reml_metareg(y_m, s_m, np.column_stack([ones, sub["is_antiangio"].values, sub["is_2l"].values]), ["intercept", "antiangio_vs_io", "line_2l_vs_1l"]),
+            "mech3_line_adjusted": reml_metareg(y_m, s_m, np.column_stack([ones, sub["is_io_combo"].values, sub["is_antiangio"].values, sub["is_2l"].values]), ["intercept", "io_combo_vs_io_only", "antiangio_vs_io_only", "line_2l_vs_1l"]),
+        }
+
+    metareg_advanced = {
+        "all_15_advanced": _run_metareg_suite(df_adv),
+        "surr_pos_10_advanced": _run_metareg_suite(df_adv_pos),
+    }
+
+    # 2. Pure superiority-design sensitivity (k=17, excluding non-inferiority REFLECT & RATIONALE-301)
+    df_sup17 = df_lm_paired[~df_lm_paired["trial"].isin(["REFLECT", "RATIONALE-301"])].copy()
+    sup17_pos = df_sup17[df_sup17["surr_sig_pos"]]
+    sup17_ivw = weighted_surrogate_regression(
+        np.log(df_sup17["surr_hr"].astype(float)), np.log(df_sup17["os_hr"].astype(float)),
+        1.0 / (df_sup17["os_se"].astype(float) ** 2), se_log_x=df_sup17["surr_se"].astype(float), n_boot=0
+    )
+    # Local independent RNG for superiority-only bootstrap CI (leaves global RNG untouched!)
+    rng_sup = np.random.default_rng(2026121101)
+    x_s17, y_s17, w_s17 = np.log(df_sup17["surr_hr"].values), np.log(df_sup17["os_hr"].values), 1.0 / (df_sup17["os_se"].values ** 2)
+    boot_r2_sup = []
+    for _ in range(2000):
+        idx_b = rng_sup.integers(0, len(x_s17), size=len(x_s17))
+        xb_b, yb_b, wb_b = x_s17[idx_b], y_s17[idx_b], w_s17[idx_b]
+        swb = float(np.sum(wb_b))
+        xbar_b, ybar_b = float(np.sum(wb_b * xb_b)) / swb, float(np.sum(wb_b * yb_b)) / swb
+        vx = float(np.sum(wb_b * (xb_b - xbar_b) ** 2))
+        vy = float(np.sum(wb_b * (yb_b - ybar_b) ** 2))
+        if vx > 1e-10 and vy > 1e-10:
+            cxy = float(np.sum(wb_b * (xb_b - xbar_b) * (yb_b - ybar_b)))
+            boot_r2_sup.append((cxy ** 2) / (vx * vy))
+    sup17_ivw["weighted_r2_ci_lo"] = float(np.percentile(boot_r2_sup, 2.5))
+    sup17_ivw["weighted_r2_ci_hi"] = float(np.percentile(boot_r2_sup, 97.5))
+    superiority_only_k17 = {
+        "label": "Superiority-only landmark RCTs excluding REFLECT & RATIONALE-301 (k=17)",
+        "n_trials": int(len(df_sup17)),
+        "total_itt_n": int(df_sup17["itt_n"].sum()),
+        "pooled_rhr_all": meta_reml_hk(np.log(df_sup17["rhr"].astype(float)), df_sup17["rhr_se_rho05"].astype(float)),
+        "pooled_rhr_surr_pos": meta_reml_hk(np.log(sup17_pos["rhr"].astype(float)), sup17_pos["rhr_se_rho05"].astype(float)),
+        "surrogacy_ivw": sup17_ivw,
+    }
+
+    # 3. Uniform RECIST 1.1 & harmonized-cut sensitivities (RESORCE RECIST 1.1; strict RECIST 1.1 excl. STORM; IMbrave150 primary cut)
+    df_rec11_19 = df_lm_paired.copy()
+    i_res = df_rec11_19.index[df_rec11_19["trial"] == "RESORCE"]
+    r_res11 = eff_map[("RESORCE", "PFS_RECIST")]
+    se_res11 = se_from_ci(r_res11["lo"], r_res11["hi"], r_res11["ci"])
+    df_rec11_19.loc[i_res, "surr_hr"] = r_res11["hr"]
+    df_rec11_19.loc[i_res, "surr_se"] = se_res11
+    df_rec11_19.loc[i_res, "rhr"] = df_rec11_19.loc[i_res, "os_hr"] / r_res11["hr"]
+    df_rec11_19.loc[i_res, "rhr_se_rho05"] = np.sqrt(df_rec11_19.loc[i_res, "os_se"]**2 + se_res11**2 - df_rec11_19.loc[i_res, "os_se"]*se_res11)
+    df_rec11_18 = df_rec11_19[df_rec11_19["trial"] != "STORM"].copy()
+
+    df_impri_19 = df_lm_paired.copy()
+    i_im = df_impri_19.index[df_impri_19["trial"] == "IMbrave150"]
+    im_sp, im_op = eff_map[("IMbrave150", "SURR_PRIMARY")], eff_map[("IMbrave150", "OS_PRIMARY")]
+    se_isp, se_iop = se_from_ci(im_sp["lo"], im_sp["hi"], im_sp["ci"]), se_from_ci(im_op["lo"], im_op["hi"], im_op["ci"])
+    df_impri_19.loc[i_im, "surr_hr"] = im_sp["hr"]; df_impri_19.loc[i_im, "surr_se"] = se_isp
+    df_impri_19.loc[i_im, "os_hr"] = im_op["hr"]; df_impri_19.loc[i_im, "os_se"] = se_iop
+    df_impri_19.loc[i_im, "rhr"] = im_op["hr"] / im_sp["hr"]
+    df_impri_19.loc[i_im, "rhr_se_rho05"] = math.sqrt(se_iop**2 + se_isp**2 - se_iop * se_isp)
+
+    criteria_cut_sensitivities = {
+        "resorce_recist11_k19": {
+            "surrogacy_ivw": weighted_surrogate_regression(
+                np.log(df_rec11_19["surr_hr"].astype(float)), np.log(df_rec11_19["os_hr"].astype(float)),
+                1.0 / (df_rec11_19["os_se"].astype(float) ** 2), se_log_x=df_rec11_19["surr_se"].astype(float), n_boot=0
+            ),
+            "pooled_rhr_all": meta_reml_hk(np.log(df_rec11_19["rhr"].astype(float)), df_rec11_19["rhr_se_rho05"].astype(float)),
+        },
+        "strict_recist11_excl_storm_k18": {
+            "surrogacy_ivw": weighted_surrogate_regression(
+                np.log(df_rec11_18["surr_hr"].astype(float)), np.log(df_rec11_18["os_hr"].astype(float)),
+                1.0 / (df_rec11_18["os_se"].astype(float) ** 2), se_log_x=df_rec11_18["surr_se"].astype(float), n_boot=0
+            ),
+            "pooled_rhr_all": meta_reml_hk(np.log(df_rec11_18["rhr"].astype(float)), df_rec11_18["rhr_se_rho05"].astype(float)),
+        },
+        "imbrave150_primary_cut_k19": {
+            "surrogacy_ivw": weighted_surrogate_regression(
+                np.log(df_impri_19["surr_hr"].astype(float)), np.log(df_impri_19["os_hr"].astype(float)),
+                1.0 / (df_impri_19["os_se"].astype(float) ** 2), se_log_x=df_impri_19["surr_se"].astype(float), n_boot=0
+            ),
+            "pooled_rhr_all": meta_reml_hk(np.log(df_impri_19["rhr"].astype(float)), df_impri_19["rhr_se_rho05"].astype(float)),
+        },
+    }
+
+    # 4. External test calibration of the 19-trial core model on the 9 held-out registry-native trials
+    df_ext9 = df_all_paired[df_all_paired["source_tier"] != "Landmark Core"].copy()
+    iv19_ref = m1_blocks["landmark_all_19"]["surrogacy_ivw"]
+
+    def _eval_external(sub_ext: pd.DataFrame) -> dict:
+        xe = np.log(sub_ext["surr_hr"].astype(float).values)
+        ye = np.log(sub_ext["os_hr"].astype(float).values)
+        we = 1.0 / (sub_ext["os_se"].astype(float).values ** 2)
+        yhat = iv19_ref["alpha"] + iv19_ref["beta"] * xe
+        ybar = float(np.sum(we * ye)) / float(np.sum(we))
+        ss_err = float(np.sum(we * (ye - yhat) ** 2))
+        ss_tot = float(np.sum(we * (ye - ybar) ** 2))
+        return {
+            "k": int(len(sub_ext)),
+            "q2_external": 1.0 - ss_err / ss_tot,
+            "weighted_rmse_loghr": math.sqrt(ss_err / float(np.sum(we))),
+            "weighted_mae_loghr": float(np.sum(we * np.abs(ye - yhat))) / float(np.sum(we)),
+        }
+
+    external_validation_9 = {
+        "all_9_registry_native": _eval_external(df_ext9),
+        "excl_cik_8_registry_native": _eval_external(df_ext9[df_ext9["nct"] != "NCT00699816"]),
+    }
+
+    # 5. Cohort selection-bias summary (20 core vs 9 registry-native vs 23 other randomized posted-results)
+    ext9_ncts = set(df_ext9["nct"])
+    other23_studies = [s for s in cat_rand_res if s["protocolSection"]["identificationModule"]["nctId"] not in lm_ncts and s["protocolSection"]["identificationModule"]["nctId"] not in ext9_ncts]
+    core20_studies = [ct_by_nct[n] for n in df_lm["nct"]]
+    ext9_studies = [ct_by_nct[n] for n in df_ext9["nct"]]
+
+    def _cohort_profile(studies):
+        enrs = [int(s["protocolSection"]["designModule"].get("enrollmentInfo", {}).get("count", 0) or 0) for s in studies]
+        masks = [s["protocolSection"]["designModule"].get("designInfo", {}).get("maskingInfo", {}).get("masking", "") for s in studies]
+        spons = [s["protocolSection"].get("sponsorCollaboratorsModule", {}).get("leadSponsor", {}).get("class", "") for s in studies]
+        yrs = [int(m.group(1)) for s in studies if (m := re.match(r"(\d{4})", str(s["protocolSection"].get("statusModule", {}).get("startDateStruct", {}).get("date", ""))))]
+        return {
+            "n_trials": len(studies),
+            "n_posted_results": sum(1 for s in studies if s.get("hasResults")),
+            "total_enrollment": int(sum(enrs)),
+            "median_enrollment": float(np.median(enrs)),
+            "iqr_enrollment": [float(np.percentile(enrs, 25)), float(np.percentile(enrs, 75))],
+            "n_open_label": sum(1 for m in masks if m == "NONE"),
+            "n_blinded": sum(1 for m in masks if m in ("DOUBLE", "TRIPLE", "QUADRUPLE")),
+            "n_single_blind": sum(1 for m in masks if m == "SINGLE"),
+            "n_industry_sponsored": sum(1 for x in spons if x == "INDUSTRY"),
+            "pct_industry_sponsored": 100.0 * sum(1 for x in spons if x == "INDUSTRY") / len(studies),
+            "median_start_year": int(np.median(yrs)),
+            "start_year_range": [int(min(yrs)), int(max(yrs))],
+        }
+
+    selection_bias_cohorts = {
+        "core_landmark_20": _cohort_profile(core20_studies),
+        "registry_native_extra_9": _cohort_profile(ext9_studies),
+        "other_randomized_posted_23": _cohort_profile(other23_studies),
+    }
+
     # mRECIST vs RECIST 1.1 PFS (k=6, rho=0.70, 0.85, 0.90) & ORR (k=5)
     mrec_pfs_rows = []
     for tr in ("IMbrave150", "LEAP-002", "REFLECT", "LEAP-012", "EMERALD-1", "RESORCE"):
@@ -597,23 +832,85 @@ def main():
     mrec_orr_rows = []
     for r in orig02.ORR_CRITERION_PAIRS:
         rr_exp = r["mrec_exp"] / r["rec_exp"]
+        rr_ctl = r["mrec_ctl"] / r["rec_ctl"]
+        between_arm_rrr = rr_exp / rr_ctl  # equals (mrec_exp/mrec_ctl) / (rec_exp/rec_ctl)
+        # Exact rounded responder counts used uniformly across ALL variance terms (fixes IMbrave150 mismatch!)
         e_m = max(1, round(r["mrec_exp"] * r["n_mrec_exp"] / 100.0))
         e_r = max(1, round(r["rec_exp"] * r["n_rec_exp"] / 100.0))
-        se_rr = math.sqrt(max(1.0 / e_m - 1.0 / r["n_mrec_exp"] + 1.0 / e_r - 1.0 / r["n_rec_exp"], 1e-12))
+        p_m = e_m / r["n_mrec_exp"]
+        p_r = e_r / r["n_rec_exp"]
+        # Exact Frechet-Hoeffding upper correlation bound for paired binary indicators (p_r <= p_m):
+        # rho_max,i = sqrt([p_r * (1 - p_m)] / [(1 - p_r) * p_m])
+        rho_max_exp = math.sqrt((p_r * (1.0 - p_m)) / ((1.0 - p_r) * p_m))
+        v_m = max(1.0 / e_m - 1.0 / r["n_mrec_exp"], 1e-12)
+        v_r = max(1.0 / e_r - 1.0 / r["n_rec_exp"], 1e-12)
+        se_rr = math.sqrt(max(v_m + v_r, 1e-12))
+        # Valid Frechet-Hoeffding truncated correlations rho_eff,i = min(rho_target, rho_max,i)
+        se_rr_trunc30 = math.sqrt(max(v_m + v_r - 2.0 * min(0.30, rho_max_exp) * math.sqrt(v_m * v_r), 1e-12))
+        se_rr_trunc50 = math.sqrt(max(v_m + v_r - 2.0 * min(0.50, rho_max_exp) * math.sqrt(v_m * v_r), 1e-12))
+        # Normalized concordance kappa = rho_i / rho_max,i in {0.50, 0.70, 1.00}
+        # Note: kappa = 1.00 converges exactly to the 100% nested maximal concordance limit (Var = v_r - v_m when n_r = n_m)!
+        se_rr_kappa50 = math.sqrt(max(v_m + v_r - 2.0 * (0.50 * rho_max_exp) * math.sqrt(v_m * v_r), 1e-12))
+        se_rr_kappa70 = math.sqrt(max(v_m + v_r - 2.0 * (0.70 * rho_max_exp) * math.sqrt(v_m * v_r), 1e-12))
+        se_rr_nested = math.sqrt(max(v_m + v_r - 2.0 * rho_max_exp * math.sqrt(v_m * v_r), 1e-12))
+
+        # Control-arm mRECIST inflation & between-arm Relative Response Ratio of Ratios (RRR)
+        ec_m = max(1, round(r["mrec_ctl"] * r["n_mrec_ctl"] / 100.0))
+        ec_r = max(1, round(r["rec_ctl"] * r["n_rec_ctl"] / 100.0))
+        pc_m = ec_m / r["n_mrec_ctl"]
+        pc_r = ec_r / r["n_rec_ctl"]
+        rho_max_ctl = math.sqrt((pc_r * (1.0 - pc_m)) / ((1.0 - pc_r) * pc_m))
+        vc_m = max(1.0 / ec_m - 1.0 / r["n_mrec_ctl"], 1e-12)
+        vc_r = max(1.0 / ec_r - 1.0 / r["n_rec_ctl"], 1e-12)
+        se_ctl_ind = math.sqrt(max(vc_m + vc_r, 1e-12))
+        se_ctl_nested = math.sqrt(max(vc_m + vc_r - 2.0 * rho_max_ctl * math.sqrt(vc_m * vc_r), 1e-12))
+        se_rrr_ind = math.sqrt(max(v_m + v_r + vc_m + vc_r, 1e-12))
+        se_rrr_nested = math.sqrt(max(se_rr_nested ** 2 + se_ctl_nested ** 2, 1e-12))
+
         mrec_orr_rows.append({
             "trial": r["trial"], "setting": r["setting"],
             "rec_exp": r["rec_exp"], "rec_ctl": r["rec_ctl"],
             "mrec_exp": r["mrec_exp"], "mrec_ctl": r["mrec_ctl"],
             "n_rec_exp": r["n_rec_exp"], "n_rec_ctl": r["n_rec_ctl"],
             "n_mrec_exp": r["n_mrec_exp"], "n_mrec_ctl": r["n_mrec_ctl"],
-            "exp_orr_ratio": rr_exp,
+            "e_rec_exp": e_r, "e_mrec_exp": e_m,
+            "e_rec_ctl": ec_r, "e_mrec_ctl": ec_m,
+            "rho_max_exp": rho_max_exp, "rho_max_ctl": rho_max_ctl,
+            "exp_orr_ratio": rr_exp, "ctl_orr_ratio": rr_ctl,
+            "between_arm_rrr": between_arm_rrr,
             "exp_abs_diff_pp": r["mrec_exp"] - r["rec_exp"],
+            "ctl_abs_diff_pp": r["mrec_ctl"] - r["rec_ctl"],
             "delta_orr_shift_pp": (r["mrec_exp"] - r["mrec_ctl"]) - (r["rec_exp"] - r["rec_ctl"]),
             "se_log_rr": se_rr,
+            "se_log_rr_trunc30": se_rr_trunc30,
+            "se_log_rr_trunc50": se_rr_trunc50,
+            "se_log_rr_kappa50": se_rr_kappa50,
+            "se_log_rr_kappa70": se_rr_kappa70,
+            "se_log_rr_nested": se_rr_nested,
+            "se_log_ctl_ind": se_ctl_ind,
+            "se_log_ctl_nested": se_ctl_nested,
+            "se_log_rrr_ind": se_rrr_ind,
+            "se_log_rrr_nested": se_rrr_nested,
         })
     df_mrec_orr = pd.DataFrame(mrec_orr_rows)
     df_mrec_orr.to_csv(RES / "mrecist_orr_fullprec.csv", index=False)
     pooled_mrec_orr = meta_reml_hk(np.log(df_mrec_orr["exp_orr_ratio"]), df_mrec_orr["se_log_rr"])
+    pooled_mrec_orr_sens = {
+        "independent": pooled_mrec_orr,
+        "truncated_rho_0p30": meta_reml_hk(np.log(df_mrec_orr["exp_orr_ratio"]), df_mrec_orr["se_log_rr_trunc30"]),
+        "truncated_rho_0p50": meta_reml_hk(np.log(df_mrec_orr["exp_orr_ratio"]), df_mrec_orr["se_log_rr_trunc50"]),
+        "kappa_0p50": meta_reml_hk(np.log(df_mrec_orr["exp_orr_ratio"]), df_mrec_orr["se_log_rr_kappa50"]),
+        "kappa_0p70": meta_reml_hk(np.log(df_mrec_orr["exp_orr_ratio"]), df_mrec_orr["se_log_rr_kappa70"]),
+        "kappa_1p00_nested": meta_reml_hk(np.log(df_mrec_orr["exp_orr_ratio"]), df_mrec_orr["se_log_rr_nested"]),
+    }
+    pooled_mrec_orr_ctl = {
+        "independent": meta_reml_hk(np.log(df_mrec_orr["ctl_orr_ratio"]), df_mrec_orr["se_log_ctl_ind"]),
+        "nested_maximal": meta_reml_hk(np.log(df_mrec_orr["ctl_orr_ratio"]), df_mrec_orr["se_log_ctl_nested"]),
+    }
+    pooled_mrec_orr_rrr = {
+        "independent": meta_reml_hk(np.log(df_mrec_orr["between_arm_rrr"]), df_mrec_orr["se_log_rrr_ind"]),
+        "nested_maximal": meta_reml_hk(np.log(df_mrec_orr["between_arm_rrr"]), df_mrec_orr["se_log_rrr_nested"]),
+    }
 
     # --- MODULE 2A: PARTICIPANT FLOW DROPOUT AUDIT (ALL 49 RANDOMIZED) ---
     flow_records = []
@@ -673,10 +970,12 @@ def main():
             "has_ae": (cnts["ae"][0] + cnts["ae"][1]) > 0,
             "has_wd": (cnts["wd"][0] + cnts["wd"][1]) > 0,
             "has_ltfu": (cnts["ltfu"][0] + cnts["ltfu"][1]) > 0,
+            "has_pp": (cnts["pp"][0] + cnts["pp"][1]) > 0,
             "has_any_nonadmin": sum(v[0] + v[1] for v in cnts.values()) > 0,
             "delta_ae_pp": ae_e - ae_c,
             "delta_wd_pp": wd_e - wd_c,
             "delta_ltfu_pp": lt_e - lt_c,
+            "delta_pp_pp": pp_e - pp_c,
             "abs_delta_nonadmin_pp": abs((ae_e + wd_e + lt_e + pp_e) - (ae_c + wd_c + lt_c + pp_c)),
         })
     df_flow = pd.DataFrame(flow_records)
@@ -696,7 +995,7 @@ def main():
     bl_lt = df_flow[(df_flow["masking"] == "Double/Multi-Blind") & df_flow["has_ltfu"]]["delta_ltfu_pp"]
     _, p_lt_mw = stats.mannwhitneyu(ol_lt, bl_lt, alternative="two-sided", method="asymptotic", use_continuity=True)
 
-    # --- MODULE 2B: UNIT-CONSISTENT TWO-TIER INFORMATIVE-CENSORING STRESS BOUNDS  ---
+    # --- MODULE 2B: UNIT-CONSISTENT TWO-TIER INFORMATIVE-CENSORING STRESS BOUNDS (G2B-08 FIX!) ---
     # Explicit categorical bound_status (NO L1381 abs(f_rad-f_raw)>0.05 heuristic!).
     # Tier A (radiographically_bounded, n=7): exact verbatim 2-arm ITT PFS censoring counts
     #   C_E = (N_E - E_E)/N_E, C_C = (N_C - E_C)/N_C, delta_C_rad = max(0, C_E - C_C)
@@ -713,7 +1012,7 @@ def main():
              p_ae_e_pct=100.0 * 43 / 154, p_ae_c_pct=100.0 * 15 / 200,  # PMC12282661: 27.9% (43/154) vs 7.5%
              delta_ae_wd_pct=20.4,
              os_outcome="Interim OS non-significant (final pending)", os_maturity="pending",
-             source_note="PMC12282661 Lancet 2025: 2-arm PFS events 136/204 vs 149/205 (PF-censored 33.33% vs 27.32%; delta_C = 6.02 pp; ongoing PF-censored 45/204 [22.06%] vs 33/205 [16.10%] = 5.96 pp); p_AE,E = 27.92% (43/154)."),
+             source_note="PMC12282661 Lancet 2025: 2-arm ITT PFS events 136/204 vs 149/205 (PF-censored 33.33% vs 27.32%; delta_C = 6.02 pp; ongoing PF-censored 45/204 [22.06%] vs 33/205 [16.10%] = 5.96 pp); safety-set p_AE,E = 27.92% (43/154 treated; ITT-scaled 43/204 = 21.08% yields identical f = 6.02 pp and unbounded lambda* = 1.12 vs 1.09)."),
         dict(trial="LEAP-012", role="SURR_LATEST", setting="TACE+IO", masking="Blinded",
              bound_status="radiographically_bounded",
              n_e=237, events_e=132, n_c=243, events_c=154,
@@ -731,10 +1030,10 @@ def main():
         dict(trial="REFLECT", role="SURR_LATEST", setting="1L_Systemic", masking="Open-Label",
              bound_status="radiographically_bounded",
              n_e=478, events_e=307, n_c=476, events_c=320,
-             p_ae_e_pct=20.0, p_ae_c_pct=None,  # FDA Label LENVIMA: 20% LENVIMA AE disc
-             delta_ae_wd_pct=20.0,
+             p_ae_e_pct=20.0, p_ae_c_pct=None,  # FDA Label LENVIMA: 20% LENVIMA AE disc; control AE disc NR in FDA label
+             delta_ae_wd_pct=None,
              os_outcome="OS Non-Inferior Only (HR 0.92, not superior)", os_maturity="mature",
-             source_note="openFDA Lenvatinib Label Table 22: RECIST 1.1 PFS events 307/478 vs 320/476 (PF-censored 35.77% vs 32.77%; delta_C = 3.00 pp); p_AE,E = 20.0% -> f = 3.00 pp."),
+             source_note="openFDA Lenvatinib Label Table 22: RECIST 1.1 PFS events 307/478 vs 320/476 (PF-censored 35.77% vs 32.77%; delta_C = 3.00 pp); p_AE,E = 20.0% (safety pop; control AE discontinuation not separately reported in FDA label, so ΔAE-bounded sensitivity = NR) -> f = 3.00 pp."),
         dict(trial="CELESTIAL", role="SURR_LATEST", setting="2L_Systemic", masking="Blinded",
              bound_status="radiographically_bounded",
              n_e=470, events_e=349, n_c=237, events_c=205,
@@ -763,7 +1062,7 @@ def main():
              p_ae_e_pct=100.0 * 29 / 332, p_ae_c_pct=0.0,  # PMID 37871608: 29/332 (8.73%) both-drug AE disc + CT.gov WD excess 0.90 pp = 9.63 pp
              delta_ae_wd_pct=100.0 * 29 / 332 + (100.0 * 14 / 334 - 100.0 * 11 / 334),
              os_outcome="Flipped at maturity (RFS HR 0.90; OS HR 1.26)", os_maturity="immature",
-             source_note="Unbounded (no verbatim 2-arm ITT RFS censoring counts in frozen files): both-drug AE disc 8.73% (29/332) + CT.gov consent withdrawal excess 0.90 pp (14/334 vs 11/334) = 9.63 pp proxy (published rounded ~7 pp RFS event gap yields sensitivity lambda* = 1.30)."),
+             source_note="Unbounded (no verbatim 2-arm ITT RFS censoring counts in public regulatory or trial dossiers): composite AE/withdrawal proxy combining safety-set both-drug AE discontinuation 8.73% (29/332) plus CT.gov ITT consent withdrawal excess 0.90 pp (14/334 vs 11/334) = 9.63 pp (unadjusted for potential patient overlap; AE-only 8.73% yields lambda* = 1.24; published rounded ~7 pp RFS event gap yields lambda* = 1.30)."),
         dict(trial="COSMIC-312", role="SURR_LATEST", setting="1L_Systemic", masking="Open-Label",
              bound_status="unbounded_ae_proxy_only",
              n_e=250, events_e=None, n_c=122, events_c=None,
@@ -781,17 +1080,17 @@ def main():
         dict(trial="KEYNOTE-240", role="SURR_LATEST", setting="2L_Systemic", masking="Blinded",
              bound_status="unbounded_ae_proxy_only",
              n_e=278, events_e=None, n_c=135, events_c=None,
-             p_ae_e_pct=100.0 * 52 / 279, p_ae_c_pct=100.0 * 13 / 134,  # PMC10601873: 52/279 (18.6%) vs 13/134 (9.7%)
-             delta_ae_wd_pct=18.6 - 9.7,
+             p_ae_e_pct=100.0 * 52 / 279, p_ae_c_pct=100.0 * 13 / 134,  # PMC10601873: 52/279 (18.64%) vs 13/134 (9.70%) safety pop
+             delta_ae_wd_pct=100.0 * 52 / 279 - 100.0 * 13 / 134,
              os_outcome="OS Failed alpha boundary (HR 0.781, P=0.024)", os_maturity="mature",
-             source_note="Unbounded (no verbatim 2-arm ITT PFS censoring counts in frozen files): PMC10601873 all-cause AE disc excess 8.90 pp (52/279 [18.6%] vs 13/134 [9.7%])."),
+             source_note="Unbounded (no verbatim 2-arm ITT PFS censoring counts in public regulatory or trial dossiers): PMC10601873 all-cause AE discontinuation excess from raw safety-population counts 8.94 pp (52/279 [18.64%] vs 13/134 [9.70%]; ITT N = 278 vs 135)."),
         dict(trial="KEYNOTE-394", role="SURR_LATEST", setting="2L_Systemic", masking="Blinded",
              bound_status="unbounded_ae_proxy_only",
              n_e=300, events_e=None, n_c=153, events_c=None,
-             p_ae_e_pct=100.0 * 38 / 299, p_ae_c_pct=100.0 * 12 / 153,  # PMC9995104: 38/299 (12.7%) vs 12/153 (7.8%)
-             delta_ae_wd_pct=12.7 - 7.8,
+             p_ae_e_pct=100.0 * 38 / 299, p_ae_c_pct=100.0 * 12 / 153,  # PMC9995104: 38/299 (12.71%) vs 12/153 (7.84%) safety pop
+             delta_ae_wd_pct=100.0 * 38 / 299 - 100.0 * 12 / 153,
              os_outcome="OS Confirmed (HR 0.79, P=0.018)", os_maturity="mature",
-             source_note="Unbounded in full ITT (FDA label reports 2-arm PFS censoring only in HBV+ subgroup: 47/236 [19.92%] vs 16/124 [12.90%], delta_C = 7.01 pp): PMC9995104 all-cause AE disc excess 4.90 pp (38/299 [12.7%] vs 12/153 [7.8%])."),
+             source_note="Unbounded in full ITT (FDA label reports 2-arm PFS censoring only in HBV+ subgroup: 47/236 [19.92%] vs 16/124 [12.90%], delta_C = 7.01 pp): PMC9995104 all-cause AE discontinuation excess from raw safety-population counts 4.87 pp (38/299 [12.71%] vs 12/153 [7.84%]; ITT N = 300 vs 153)."),
     ]
 
     tp_rows = []
@@ -806,7 +1105,9 @@ def main():
             c_c_pct = 100.0 * (sp["n_c"] - sp["events_c"]) / sp["n_c"]
             delta_c_pct = max(0.0, c_e_pct - c_c_pct)
             f_primary_pct = min(sp["p_ae_e_pct"], delta_c_pct)
-            f_delta_ae_bound_pct = min(sp["delta_ae_wd_pct"], delta_c_pct)
+            f_delta_ae_bound_pct = (
+                min(sp["delta_ae_wd_pct"], delta_c_pct) if sp["delta_ae_wd_pct"] is not None else None
+            )
         else:
             c_e_pct = None
             c_c_pct = None
@@ -816,28 +1117,38 @@ def main():
             f_primary_pct = sp["delta_ae_wd_pct"]
             f_delta_ae_bound_pct = sp["delta_ae_wd_pct"]
 
-        res_pri = tipping_point_exact(e["hr"], se, f_primary_pct / 100.0)
-        res_half = tipping_point_exact(e["hr"], se, 0.5 * f_primary_pct / 100.0)
-        res_dae = tipping_point_exact(e["hr"], se, f_delta_ae_bound_pct / 100.0)
-        res_pae = tipping_point_exact(e["hr"], se, sp["p_ae_e_pct"] / 100.0)
+        res_pri = tipping_point_exact(e["hr"], se, f_primary_pct / 100.0, c_var=0.25)
+        res_c00 = tipping_point_exact(e["hr"], se, f_primary_pct / 100.0, c_var=0.00)
+        res_c50 = tipping_point_exact(e["hr"], se, f_primary_pct / 100.0, c_var=0.50)
+        res_c100 = tipping_point_exact(e["hr"], se, f_primary_pct / 100.0, c_var=1.00)
+        res_half = tipping_point_exact(e["hr"], se, 0.5 * f_primary_pct / 100.0, c_var=0.25)
+        res_dae = (
+            tipping_point_exact(e["hr"], se, f_delta_ae_bound_pct / 100.0, c_var=0.25)
+            if f_delta_ae_bound_pct is not None else None
+        )
+        res_pae = tipping_point_exact(e["hr"], se, sp["p_ae_e_pct"] / 100.0, c_var=0.25)
 
         tp_rows.append({
             "trial": sp["trial"], "role": sp["role"], "setting": sp["setting"], "masking": sp["masking"],
             "bound_status": sp["bound_status"],
-            "surr_hr": e["hr"], "surr_se": se, "surr_lo95": lo95, "surr_hi95": hi95,
+            "surr_hr": e["hr"], "surr_lo_pub": e["lo"], "surr_hi_pub": e["hi"], "surr_ci_pct": e["ci"],
+            "surr_se": se, "surr_lo95": lo95, "surr_hi95": hi95,
             "n_e": sp["n_e"], "events_e": sp["events_e"], "n_c": sp["n_c"], "events_c": sp["events_c"],
             "c_e_pct": c_e_pct, "c_c_pct": c_c_pct, "delta_c_rad_pct": delta_c_pct,
             "p_ae_e_pct": sp["p_ae_e_pct"], "p_ae_c_pct": sp["p_ae_c_pct"], "delta_ae_wd_pct": sp["delta_ae_wd_pct"],
             "f_primary_pct": f_primary_pct,
             "f_delta_ae_bound_pct": f_delta_ae_bound_pct,
             "lambda_star_primary": res_pri["lambda_star"],
+            "lambda_star_c0p00": res_c00["lambda_star"],
+            "lambda_star_c0p50": res_c50["lambda_star"],
+            "lambda_star_c1p00": res_c100["lambda_star"],
             "lambda_star_gt15": res_pri["lambda_star_gt15"],
             "tips_lam_2p0": res_pri["tips_lam_2p0"],
             "tips_lam_2p5": res_pri["tips_lam_2p5"],
             "tips_lam_3p0": res_pri["tips_lam_3p0"],
             "robust_gt3": res_pri["robust_gt3"],
             "lambda_star_half": res_half["lambda_star"],
-            "lambda_star_delta_ae_bound": res_dae["lambda_star"],
+            "lambda_star_delta_ae_bound": res_dae["lambda_star"] if res_dae is not None else None,
             "lambda_star_unbounded_pae": res_pae["lambda_star"],
             "os_outcome": sp["os_outcome"], "os_maturity": sp["os_maturity"],
             "source_note": sp["source_note"],
@@ -851,13 +1162,56 @@ def main():
         "at_delta_c_7p43": tipping_point_exact(e_im_upd["hr"], se_im_upd, (139/336 - 56/165)),
         "at_ae_9p0": tipping_point_exact(e_im_upd["hr"], se_im_upd, 0.09),
     }
-    # Additional sensitivity: IMbrave050 at published rounded ~7.0% RFS censoring diff
+    # Additional sensitivity: IMbrave050 at published rounded ~7.0% RFS censoring diff and AE-only 29/332
     e_im050 = eff_map[("IMbrave050", "SURR_PRIMARY")]
     se_im050 = se_from_ci(e_im050["lo"], e_im050["hi"], e_im050["ci"])
     im050_7pp_sens = tipping_point_exact(e_im050["hr"], se_im050, 0.07)
+    im050_ae_only_sens = tipping_point_exact(e_im050["hr"], se_im050, 29.0 / 332.0)
+    # Additional sensitivity: EMERALD-1 ITT-scaled AE exposure 43/204 (21.08%)
+    e_em1 = eff_map[("EMERALD-1", "SURR_LATEST")]
+    se_em1 = se_from_ci(e_em1["lo"], e_em1["hi"], e_em1["ci"])
+    em1_itt_pae_sens = tipping_point_exact(e_em1["hr"], se_em1, 43.0 / 204.0)
+    # Additional sensitivity: KEYNOTE-394 FDA-label HBV+ 2-arm PFS censoring (47/236 vs 16/124 -> delta_C = 7.01 pp)
+    e_kn394 = eff_map[("KEYNOTE-394", "SURR_LATEST")]
+    se_kn394 = se_from_ci(e_kn394["lo"], e_kn394["hi"], e_kn394["ci"])
+    dc_kn394_hbv = 47.0 / 236.0 - 16.0 / 124.0
+    se_kn394_hbv_pfs = se_from_ci(0.61, 1.00, 95.0)
+    kn394_hbv_censoring_sens = {
+        "n_e": 236, "censored_e": 47, "n_c": 124, "censored_c": 16,
+        "c_e_pct": 100.0 * 47.0 / 236.0, "c_c_pct": 100.0 * 16.0 / 124.0,
+        "delta_c_hbv_pct": 100.0 * dc_kn394_hbv,
+        "itt_hr_074_at_hbv_delta_c": tipping_point_exact(e_kn394["hr"], se_kn394, dc_kn394_hbv, c_var=0.25),
+        "hbv_subgroup_pfs_hr_078_at_hbv_delta_c": tipping_point_exact(0.78, se_kn394_hbv_pfs, dc_kn394_hbv, c_var=0.25),
+    }
 
     df_tp = pd.DataFrame(tp_rows)
     df_tp.to_csv(RES / "tipping_point_fullprec.csv", index=False)
+
+    # Scenario-specific fragility counts across primary, 50%-reduced, and unrestricted p_AE,E
+    def _scenario_counts(col: str) -> dict:
+        valid = df_tp[df_tp[col].notna()]
+        ta = valid[valid["bound_status"] == "radiographically_bounded"]
+        tb = valid[valid["bound_status"] == "unbounded_ae_proxy_only"]
+        mat = valid[valid["os_maturity"] == "mature"]
+        frag_m = mat[mat[col] <= 2.5]
+        rob_m = mat[mat[col] > 2.5]
+        a = int(frag_m["os_outcome"].str.startswith("OS Confirmed").sum())
+        b = int(len(frag_m) - a)
+        c = int(rob_m["os_outcome"].str.startswith("OS Confirmed").sum())
+        d = int(len(rob_m) - c)
+        fp = float(stats.fisher_exact([[a, b], [c, d]])[1]) if min(a + b, c + d) > 0 else None
+        return {
+            "n_evaluable": int(len(valid)),
+            "fragile_all_n": int((valid[col] <= 2.5).sum()),
+            "fragile_tier_a_n": int((ta[col] <= 2.5).sum()),
+            "tier_a_evaluable": int(len(ta)),
+            "fragile_tier_b_n": int((tb[col] <= 2.5).sum()),
+            "tier_b_evaluable": int(len(tb)),
+            "fragile_trials": list(valid[valid[col] <= 2.5]["trial"]),
+            "mature_fragile_os_conf": a, "mature_fragile_n": a + b,
+            "mature_robust_os_conf": c, "mature_robust_n": c + d,
+            "mature_fisher_p": fp,
+        }
 
     # Tier-stratified summaries & mature OS Fisher exact
     def _tp_summary(sub: pd.DataFrame) -> dict:
@@ -882,8 +1236,20 @@ def main():
         "all_12": _tp_summary(df_tp),
         "tier_a_radiographically_bounded_7": _tp_summary(df_tp[df_tp["bound_status"] == "radiographically_bounded"]),
         "tier_b_unbounded_proxy_5": _tp_summary(df_tp[df_tp["bound_status"] == "unbounded_ae_proxy_only"]),
+        "scenarios_at_2p5": {
+            "primary": _scenario_counts("lambda_star_primary"),
+            "primary_c0p00": _scenario_counts("lambda_star_c0p00"),
+            "primary_c0p50": _scenario_counts("lambda_star_c0p50"),
+            "primary_c1p00": _scenario_counts("lambda_star_c1p00"),
+            "delta_ae_bound": _scenario_counts("lambda_star_delta_ae_bound"),
+            "half_bound": _scenario_counts("lambda_star_half"),
+            "unbounded_pae": _scenario_counts("lambda_star_unbounded_pae"),
+        },
         "imbrave150_updated_cut_sensitivity": im150_updated_sens,
         "imbrave050_7pp_sensitivity": im050_7pp_sens,
+        "imbrave050_ae_only_sensitivity": im050_ae_only_sens,
+        "emerald1_itt_scaled_pae_sensitivity": em1_itt_pae_sens,
+        "keynote394_hbv_censoring_sensitivity": kn394_hbv_censoring_sens,
     }
 
     # --- MODULE 2C: PIECEWISE NPH (CheckMate 9DW + HIMALAYA 5-YR) ---
@@ -1026,28 +1392,69 @@ def main():
         },
     }
 
-    # --- MODULE 3: REGULATORY & ESMO-MCBS v2.0 ---
-    def parse_my(s: str):
-        months = {"january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
-                  "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12}
-        ms = re.findall(r"(january|february|march|april|may|june|july|august|september|october|november|december)\s+(20\d{2}|19\d{2})", (s or "").lower())
-        return datetime(int(ms[-1][1]), months[ms[-1][0]], 15) if ms else None
+    # --- MODULE 3: REGULATORY & ESMO-MCBS v2.0 (EXACT CALENDAR DATES FROM DRUGS@FDA & EU COMMISSION DECISIONS!) ---
+    # Programmatically assert every FDA action date against frozen openfda_drugsfda_hcc_agents_full.json.gz
+    def _assert_fda_date(agent: str, app_no: str, yyyymmdd: str):
+        hits = [
+            s for a in drugsfda[agent] if a.get("application_number") == app_no
+            for s in a.get("submissions", [])
+            if s.get("submission_status") == "AP" and str(s.get("submission_status_date", "")) == yyyymmdd
+        ]
+        assert hits, f"FDA Drugs@FDA approval date {yyyymmdd} not found for {agent} {app_no}"
+        return datetime.strptime(yyyymmdd, "%Y%m%d")
+
+    # Programmatically assert EMA Imjudo initial marketing authorisation date against frozen ema_epar_medicines_report.json.gz
+    imjudo_ma = [r.get("marketing_authorisation_date") for r in ema_recs if r.get("name_of_medicine") == "Imjudo"]
+    assert "20/02/2023" in imjudo_ma, f"Imjudo MA date mismatch: {imjudo_ma}"
+
+    # Exact calendar approval pairs (7 contemporary 2017-2025 shared regular Phase III indications + 2007 SHARP)
+    exact_lag_specs = [
+        ("RESORCE", "Regorafenib (2L)", "REGORAFENIB", "NDA203085", "20170427", "2017-08-07", "EC Decision C(2017) 5649 (II/0020)", True),
+        ("REFLECT", "Lenvatinib (1L)", "LENVATINIB", "NDA206947", "20180815", "2018-08-20", "EC Decision Aug 20, 2018 (publicized Aug 23)", True),
+        ("CELESTIAL", "Cabozantinib (2L)", "CABOZANTINIB", "NDA208692", "20190114", "2018-11-12", "EC Decision C(2018) 7608", True),
+        ("REACH-2", "Ramucirumab (2L AFP>=400)", "RAMUCIRUMAB", "BLA125477", "20190510", "2019-08-01", "EC Decision C(2019) 5955", True),
+        ("IMbrave150", "Atezolizumab + Bevacizumab (1L)", "ATEZOLIZUMAB", "BLA761034", "20200529", "2020-10-27", "EC Decision C(2020) 7551 (II/0039)", True),
+        ("HIMALAYA", "Durvalumab + Tremelimumab (1L STRIDE)", "TREMELIMUMAB", "BLA761289", "20221021", "2023-02-20", "EC MA Imjudo (verbatim EPAR 20/02/2023)", True),
+        ("CheckMate 9DW", "Nivolumab + Ipilimumab (1L)", "NIVOLUMAB", "BLA125554", "20250411", "2025-03-07", "EC Decision Mar 7, 2025", True),
+        ("SHARP", "Sorafenib (1L)", "SORAFENIB", "NDA021923", "20071116", "2007-10-31", "EC Decision Oct 31, 2007 (EU/1/06/342)", False),
+    ]
+    lags_all8 = []
+    for tr, reg_lbl, ag, appno, fda_s, ema_s, ema_src, is_contemp in exact_lag_specs:
+        fda_dt = _assert_fda_date(ag, appno, fda_s)
+        ema_dt = datetime.strptime(ema_s, "%Y-%m-%d")
+        lags_all8.append({
+            "trial": tr, "regimen": reg_lbl,
+            "fda_date": fda_dt.strftime("%Y-%m-%d"), "ema_date": ema_dt.strftime("%Y-%m-%d"),
+            "lag_days": int((ema_dt - fda_dt).days), "ema_source": ema_src,
+            "is_contemporary_7": is_contemp,
+        })
+    lags = [x for x in lags_all8 if x["is_contemporary_7"]]
+    pd.DataFrame(lags_all8).to_csv(RES / "regulatory_lags_exact.csv", index=False)
 
     hcc_esmo = [e for e in esmo_recs if "hepatocell" in str(e.get("tumourSubType", "")).lower()]
     other_ph3 = [e for e in esmo_recs if "hepatocell" not in str(e.get("tumourSubType", "")).lower() and str(e.get("phase", "")).lower().startswith("phase iii")]
     is_scb = lambda e: str(e.get("finalNonCurativeScoreV2") or "").strip() in ("4", "5") or str(e.get("finalCurativeScoreV2") or "").strip() == "A"
-    lags = []
-    for e in hcc_esmo:
-        fda_dt = parse_my(e.get("fdaApproval"))
-        ema_str = str(e.get("emaApproval") or "")
-        ema_m = re.search(r"EC\s+(?:decision|approval)\s+[A-Za-z]+\s+\d{4}", ema_str, re.I)
-        ema_dt = parse_my(ema_m.group(0)) if ema_m else parse_my(ema_str)
-        if fda_dt and ema_dt and e.get("trialName") != "SHARP":
-            lags.append({"trial": e.get("trialName"), "lag_days": (ema_dt - fda_dt).days})
     hcc_ph3 = [e for e in hcc_esmo if e.get("phase") == "Phase III"]
     hcc_ph3_scb = sum(1 for e in hcc_ph3 if is_scb(e))
     oth_ph3_scb = sum(1 for e in other_ph3 if is_scb(e))
     or_scb, p_scb = stats.fisher_exact([[hcc_ph3_scb, len(hcc_ph3) - hcc_ph3_scb], [oth_ph3_scb, len(other_ph3) - oth_ph3_scb]])
+
+    # Exact Clopper-Pearson 95% CIs for key binary proportions
+    exact_proportions_ci = {
+        "core_os_conf_of_surr_pos": clopper_pearson_ci(7, 11),
+        "all_era_os_conf_of_surr_pos": clopper_pearson_ci(10, 16),
+        "adj_tace_os_conf": clopper_pearson_ci(0, 5),
+        "esmo_hcc_ph3_scb": clopper_pearson_ci(hcc_ph3_scb, len(hcc_ph3)),
+        "esmo_hcc_all_scb": clopper_pearson_ci(sum(1 for e in hcc_esmo if is_scb(e)), len(hcc_esmo)),
+        "esmo_non_hcc_ph3_scb": clopper_pearson_ci(oth_ph3_scb, len(other_ph3)),
+        "primary_fragile_all": clopper_pearson_ci(3, 12),
+        "primary_fragile_tier_a": clopper_pearson_ci(1, 7),
+        "primary_fragile_tier_b": clopper_pearson_ci(2, 5),
+        "unrestricted_fragile_all": clopper_pearson_ci(6, 12),
+        "ol_ctrl_wd_excess": clopper_pearson_ci(ol_ctrl_ex, len(ol_wd)),
+        "bl_ctrl_wd_excess": clopper_pearson_ci(bl_ctrl_ex, len(bl_wd)),
+        "fda_aa_failed_broad_os": clopper_pearson_ci(2, 3),
+    }
 
     reg_summary = {
         "total_esmo": len(esmo_recs), "hcc_esmo_n": len(hcc_esmo), "hcc_ph3_n": len(hcc_ph3),
@@ -1058,9 +1465,13 @@ def main():
         "non_hcc_ph3_scb_pct": 100.0 * oth_ph3_scb / len(other_ph3),
         "scb_or": float(or_scb), "scb_fisher_p": float(p_scb),
         "lags": lags,
+        "lags_all_8_with_sharp": lags_all8,
         "median_lag_days": float(np.median([x["lag_days"] for x in lags])),
         "iqr_lag_days": [float(np.percentile([x["lag_days"] for x in lags], 25)), float(np.percentile([x["lag_days"] for x in lags], 75))],
         "min_lag_days": min(x["lag_days"] for x in lags), "max_lag_days": max(x["lag_days"] for x in lags),
+        "median_lag_days_all8": float(np.median([x["lag_days"] for x in lags_all8])),
+        "iqr_lag_days_all8": [float(np.percentile([x["lag_days"] for x in lags_all8], 25)), float(np.percentile([x["lag_days"] for x in lags_all8], 75))],
+        "exact_proportions_ci": exact_proportions_ci,
     }
 
     out = {
@@ -1072,9 +1483,23 @@ def main():
             "rho_sensitivity": rho_sens,
             "tki_vs_io_surr_pos": contrast_pos,
             "tki_vs_io_all": contrast_all,
+            "metareg_advanced": metareg_advanced,
+            "superiority_only_k17": superiority_only_k17,
+            "criteria_cut_sensitivities": criteria_cut_sensitivities,
+            "external_validation_9": external_validation_9,
+            "selection_bias_cohorts": selection_bias_cohorts,
             "leap002_registry_cut_sensitivity": leap_sens_block,
+            "cosmic312_pub098_sensitivity": cosmic98_sens_block,
             "mrecist_pfs": {"pooled": pooled_mrec_pfs, "trials": mrec_pfs_rows},
-            "mrecist_orr": {"pooled": pooled_mrec_orr, "mean_abs_diff_pp": float(df_mrec_orr["exp_abs_diff_pp"].mean()), "trials": mrec_orr_rows},
+            "mrecist_orr": {
+                "pooled": pooled_mrec_orr,
+                "pooled_sensitivities": pooled_mrec_orr_sens,
+                "pooled_control": pooled_mrec_orr_ctl,
+                "pooled_between_arm_rrr": pooled_mrec_orr_rrr,
+                "mean_abs_diff_pp": float(df_mrec_orr["exp_abs_diff_pp"].mean()),
+                "mean_ctl_abs_diff_pp": float(df_mrec_orr["ctl_abs_diff_pp"].mean()),
+                "trials": mrec_orr_rows,
+            },
         },
         "module2": {
             "flow": {
@@ -1092,7 +1517,7 @@ def main():
                 "ae_ol_median": float(ol_ae.median()), "ae_bl_median": float(bl_ae.median()), "ae_mw_p": float(p_ae_mw),
                 "ltfu_ol_median": float(ol_lt.median()), "ltfu_bl_median": float(bl_lt.median()), "ltfu_mw_p": float(p_lt_mw),
             },
-            "tipping_point_stress_bounds": {"summary": tp_summary, "trials": tp_rows},
+            "tipping_point_v32": {"summary": tp_summary, "trials": tp_rows},
             "nph": {
                 "checkmate_9dw": {
                     "early_to_late_ratio": nph_ratio_cm,

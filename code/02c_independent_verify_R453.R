@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # ==============================================================================
-# Article 13 (A13) — Independent R 4.5.3 Dual-Engine Verification Script
+# Phase III HCC Surrogate & Censoring Audit — Independent R 4.5.3 Verification Script
 # ==============================================================================
 # Independently recomputes ALL pooled REML-Hartung-Knapp (knha) / Modified-HKSJ /
 # DerSimonian-Laird meta-analyses, WLS/IVW/EIV/Q2/STE surrogacy regressions,
@@ -23,8 +23,13 @@ if (length(args) >= 1 && nzchar(args[1])) {
   all_args <- commandArgs(trailingOnly = FALSE)
   script_path <- gsub("~\\+~", " ", sub("^--file=", "", all_args[grep("^--file=", all_args)]))
   code_dir <- dirname(normalizePath(script_path))
-  root_dir <- normalizePath(file.path(code_dir, "..", ".."))
-  res_dir  <- file.path(root_dir, "_WORK", "03_results")
+  repo_res <- file.path(dirname(code_dir), "results")
+  if (dir.exists(repo_res)) {
+    res_dir <- normalizePath(repo_res)
+  } else {
+    root_dir <- normalizePath(file.path(code_dir, "..", ".."))
+    res_dir  <- file.path(root_dir, "_WORK", "03_results")
+  }
 }
 
 Z975 <- qnorm(0.975)
@@ -93,6 +98,45 @@ meta_reml_hk <- function(y, se) {
     dl_est = exp(y_dl), dl_ci_lo = exp(y_dl - Z975 * se_dl), dl_ci_hi = exp(y_dl + Z975 * se_dl), dl_p = p_dl,
     I2 = I2, Q = Q, tau2_reml = t2, tau2_dl = tau2_dl, q_hk_scale = q_hk_scale
   )
+}
+
+reml_metareg <- function(y, se, X, col_names) {
+  v <- se^2
+  n <- nrow(X); p <- ncol(X); df <- n - p
+  nll <- function(t2) {
+    vi <- v + t2
+    w <- 1.0 / vi
+    XtW <- t(X) * rep(w, each = p)
+    XtWX <- XtW %*% X
+    beta <- solve(XtWX, XtW %*% y)
+    r <- as.numeric(y - X %*% beta)
+    ld <- as.numeric(determinant(XtWX, logarithm = TRUE)$modulus)
+    0.5 * (sum(log(vi)) + ld + sum(w * r^2))
+  }
+  tmax <- max(2.0, var(y) * 10.0)
+  opt <- optimize(nll, interval = c(0.0, tmax), tol = 1e-13)
+  t2 <- if (nll(0.0) <= opt$objective) 0.0 else opt$minimum
+  w <- 1.0 / (v + t2)
+  XtW <- t(X) * rep(w, each = p)
+  XtWX_inv <- solve(XtW %*% X)
+  beta <- as.numeric(XtWX_inv %*% (XtW %*% y))
+  r <- as.numeric(y - X %*% beta)
+  q_hk <- sum(w * r^2) / df
+  se_hk <- sqrt(pmax(diag(XtWX_inv) * q_hk, 0.0))
+  se_mkh <- sqrt(pmax(diag(XtWX_inv) * max(1.0, q_hk), 0.0))
+  t_crit <- qt(0.975, df = df)
+  coefs <- list()
+  for (idx in seq_len(p)) {
+    b <- beta[idx]; sh <- se_hk[idx]; smk <- se_mkh[idx]
+    ph <- if (sh > 0) 2.0 * (1.0 - pt(abs(b) / sh, df = df)) else 1.0
+    pm <- if (smk > 0) 2.0 * (1.0 - pt(abs(b) / smk, df = df)) else 1.0
+    coefs[[col_names[idx]]] <- list(
+      beta = b, ratio = exp(b),
+      se_hk = sh, ci_lo_hk = exp(b - t_crit * sh), ci_hi_hk = exp(b + t_crit * sh), p_hk = ph,
+      se_mkh = smk, ci_lo_mkh = exp(b - t_crit * smk), ci_hi_mkh = exp(b + t_crit * smk), p_mkh = pm
+    )
+  }
+  list(k = as.integer(n), p = as.integer(p), df = as.integer(df), tau2_reml = t2, q_hk_scale = q_hk, coefs = coefs)
 }
 
 welch_contrast <- function(ea, sa, ka, eb, sb, kb) {
@@ -172,13 +216,13 @@ wls_surrogacy <- function(log_s, log_o, w, se_x) {
   )
 }
 
-tipping_point_r <- function(hr, se, f_pct) {
+tipping_point_r <- function(hr, se, f_pct, c_var = 0.25) {
   if (is.na(f_pct) || !is.finite(f_pct)) return(NA_real_)
   f <- max(0.0, min(f_pct / 100.0, 0.45))
   fn <- function(lam) {
     mult <- 1.0 + f * (lam - 1.0)
     log_hr_a <- log(hr) + log(max(mult, 1e-12))
-    se_a <- se * sqrt(1.0 + 0.25 * f * (lam - 1.0)^2 / max(mult, 1.0))
+    se_a <- se * sqrt(1.0 + c_var * f * (lam - 1.0)^2 / max(mult, 1.0))
     log_hr_a + Z975 * se_a
   }
   if (f < 1e-12 || fn(50.0) < 0.0) return(NA_real_)
@@ -186,13 +230,14 @@ tipping_point_r <- function(hr, se, f_pct) {
 }
 
 # --- LOAD FULL-PRECISION DATASETS ---
-df_all <- read.csv(file.path(res_dir, "v32_all_28_paired_fullprec.csv"), stringsAsFactors = FALSE)
+df_all <- read.csv(file.path(res_dir, "all_28_paired_fullprec.csv"), stringsAsFactors = FALSE)
 df_lm  <- df_all[df_all$source_tier == "Landmark Core", ]
-df_mrec_pfs <- read.csv(file.path(res_dir, "v32_mrecist_pfs_fullprec.csv"), stringsAsFactors = FALSE)
-df_mrec_orr <- read.csv(file.path(res_dir, "v32_mrecist_orr_fullprec.csv"), stringsAsFactors = FALSE)
-df_flow <- read.csv(file.path(res_dir, "v32_participant_flow_fullprec.csv"), stringsAsFactors = FALSE)
-df_tp   <- read.csv(file.path(res_dir, "v32_tipping_point_fullprec.csv"), stringsAsFactors = FALSE)
-df_etio <- read.csv(file.path(res_dir, "v32_etiology_fullprec.csv"), stringsAsFactors = FALSE)
+df_mrec_pfs <- read.csv(file.path(res_dir, "mrecist_pfs_fullprec.csv"), stringsAsFactors = FALSE)
+df_mrec_orr <- read.csv(file.path(res_dir, "mrecist_orr_fullprec.csv"), stringsAsFactors = FALSE)
+df_flow <- read.csv(file.path(res_dir, "participant_flow_fullprec.csv"), stringsAsFactors = FALSE)
+df_tp   <- read.csv(file.path(res_dir, "tipping_point_fullprec.csv"), stringsAsFactors = FALSE)
+df_etio <- read.csv(file.path(res_dir, "etiology_fullprec.csv"), stringsAsFactors = FALSE)
+df_lags <- read.csv(file.path(res_dir, "regulatory_lags_exact.csv"), stringsAsFactors = FALSE)
 
 # Normalize booleans read from CSV
 to_bool <- function(v) tolower(as.character(v)) == "true"
@@ -254,18 +299,86 @@ df_c98$os_hr[idx_c] <- 0.98
 df_c98$rhr[idx_c] <- 0.98 / df_c98$surr_hr[idx_c]
 cosmic98_r <- run_block_r(df_c98)
 
-# mRECIST PFS & ORR (including paired within-patient correlation sensitivities)
+# Formal line-adjusted REML-HK meta-regression (15 advanced & 10 Surr+ advanced)
+df_adv <- df_lm[df_lm$setting %in% c("1L_Systemic", "2L_Systemic"), ]
+df_adv$is_antiangio <- as.numeric(!grepl("IO", df_adv$drug_class))
+df_adv$is_io_combo <- as.numeric(grepl("IO", df_adv$drug_class) & (grepl("VEGF", df_adv$drug_class) | grepl("TKI", df_adv$drug_class)))
+df_adv$is_2l <- as.numeric(df_adv$setting == "2L_Systemic")
+run_mr_suite_r <- function(sub) {
+  y_m <- log(sub$rhr); s_m <- sub$rhr_se_rho05; one <- rep(1.0, nrow(sub))
+  list(
+    unadjusted_antiangio = reml_metareg(y_m, s_m, cbind(one, sub$is_antiangio), c("intercept", "antiangio_vs_io")),
+    line_adjusted_antiangio = reml_metareg(y_m, s_m, cbind(one, sub$is_antiangio, sub$is_2l), c("intercept", "antiangio_vs_io", "line_2l_vs_1l")),
+    mech3_line_adjusted = reml_metareg(y_m, s_m, cbind(one, sub$is_io_combo, sub$is_antiangio, sub$is_2l), c("intercept", "io_combo_vs_io_only", "antiangio_vs_io_only", "line_2l_vs_1l"))
+  )
+}
+metareg_adv_r <- list(
+  all_15_advanced = run_mr_suite_r(df_adv),
+  surr_pos_10_advanced = run_mr_suite_r(df_adv[df_adv$surr_sig_pos, ])
+)
+
+# Superiority-only sensitivity (k=17, excl. REFLECT & RATIONALE-301) & External test calibration (k=9 / k=8)
+sup17_r <- run_block_r(df_lm[!(df_lm$trial %in% c("REFLECT", "RATIONALE-301")), ])
+df_ext9 <- df_all[df_all$source_tier != "Landmark Core", ]
+iv19_r <- blocks_r$landmark_all_19$surrogacy_ivw
+eval_ext_r <- function(sub) {
+  xe <- log(sub$surr_hr); ye <- log(sub$os_hr); we <- 1.0 / (sub$os_se^2)
+  yhat <- iv19_r$alpha + iv19_r$beta * xe
+  ybar <- sum(we * ye) / sum(we)
+  ss_err <- sum(we * (ye - yhat)^2); ss_tot <- sum(we * (ye - ybar)^2)
+  list(k = nrow(sub), q2_external = 1.0 - ss_err / ss_tot,
+       weighted_rmse_loghr = sqrt(ss_err / sum(we)),
+       weighted_mae_loghr = sum(we * abs(ye - yhat)) / sum(we))
+}
+ext_val9_r <- list(
+  all_9_registry_native = eval_ext_r(df_ext9),
+  excl_cik_8_registry_native = eval_ext_r(df_ext9[df_ext9$nct != "NCT00699816", ])
+)
+
+# mRECIST PFS & ORR (independently recomputing Frechet-Hoeffding rho_max, truncated, kappa, nested, control & RRR!)
 mrec_pfs_r <- list(
   rho_0p70 = meta_reml_hk(log(df_mrec_pfs$ratio), df_mrec_pfs$se_rho070),
   rho_0p85 = meta_reml_hk(log(df_mrec_pfs$ratio), df_mrec_pfs$se_rho085),
   rho_0p90 = meta_reml_hk(log(df_mrec_pfs$ratio), df_mrec_pfs$se_rho090)
 )
-mrec_orr_r <- meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), df_mrec_orr$se_log_rr)
+p_r_e <- df_mrec_orr$e_rec_exp / df_mrec_orr$n_rec_exp
+p_m_e <- df_mrec_orr$e_mrec_exp / df_mrec_orr$n_mrec_exp
+rho_max_e <- sqrt((p_r_e * (1.0 - p_m_e)) / ((1.0 - p_r_e) * p_m_e))
+v_r_e <- 1.0 / df_mrec_orr$e_rec_exp - 1.0 / df_mrec_orr$n_rec_exp
+v_m_e <- 1.0 / df_mrec_orr$e_mrec_exp - 1.0 / df_mrec_orr$n_mrec_exp
+se_ind_e <- sqrt(v_m_e + v_r_e)
+se_t30_e <- sqrt(pmax(v_m_e + v_r_e - 2.0 * pmin(0.30, rho_max_e) * sqrt(v_m_e * v_r_e), 1e-12))
+se_t50_e <- sqrt(pmax(v_m_e + v_r_e - 2.0 * pmin(0.50, rho_max_e) * sqrt(v_m_e * v_r_e), 1e-12))
+se_k50_e <- sqrt(pmax(v_m_e + v_r_e - 2.0 * (0.50 * rho_max_e) * sqrt(v_m_e * v_r_e), 1e-12))
+se_k70_e <- sqrt(pmax(v_m_e + v_r_e - 2.0 * (0.70 * rho_max_e) * sqrt(v_m_e * v_r_e), 1e-12))
+se_k100_e <- sqrt(pmax(v_m_e + v_r_e - 2.0 * rho_max_e * sqrt(v_m_e * v_r_e), 1e-12))
+
+p_r_c <- df_mrec_orr$e_rec_ctl / df_mrec_orr$n_rec_ctl
+p_m_c <- df_mrec_orr$e_mrec_ctl / df_mrec_orr$n_mrec_ctl
+rho_max_c <- sqrt((p_r_c * (1.0 - p_m_c)) / ((1.0 - p_r_c) * p_m_c))
+v_r_c <- 1.0 / df_mrec_orr$e_rec_ctl - 1.0 / df_mrec_orr$n_rec_ctl
+v_m_c <- 1.0 / df_mrec_orr$e_mrec_ctl - 1.0 / df_mrec_orr$n_mrec_ctl
+se_ind_c <- sqrt(v_m_c + v_r_c)
+se_nest_c <- sqrt(pmax(v_m_c + v_r_c - 2.0 * rho_max_c * sqrt(v_m_c * v_r_c), 1e-12))
+se_rrr_ind <- sqrt(v_m_e + v_r_e + v_m_c + v_r_c)
+se_rrr_nest <- sqrt(se_k100_e^2 + se_nest_c^2)
+
+mrec_orr_r <- meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), se_ind_e)
 mrec_orr_sens_r <- list(
   independent = mrec_orr_r,
-  paired_rho_0p50 = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), df_mrec_orr$se_log_rr_rho50),
-  paired_rho_0p70 = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), df_mrec_orr$se_log_rr_rho70),
-  nested_maximal = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), df_mrec_orr$se_log_rr_nested)
+  truncated_rho_0p30 = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), se_t30_e),
+  truncated_rho_0p50 = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), se_t50_e),
+  kappa_0p50 = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), se_k50_e),
+  kappa_0p70 = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), se_k70_e),
+  kappa_1p00_nested = meta_reml_hk(log(df_mrec_orr$exp_orr_ratio), se_k100_e)
+)
+mrec_orr_ctl_r <- list(
+  independent = meta_reml_hk(log(df_mrec_orr$ctl_orr_ratio), se_ind_c),
+  nested_maximal = meta_reml_hk(log(df_mrec_orr$ctl_orr_ratio), se_nest_c)
+)
+mrec_orr_rrr_r <- list(
+  independent = meta_reml_hk(log(df_mrec_orr$between_arm_rrr), se_rrr_ind),
+  nested_maximal = meta_reml_hk(log(df_mrec_orr$between_arm_rrr), se_rrr_nest)
 )
 
 # Participant flow non-parametric tests
@@ -282,19 +395,25 @@ ol_lt <- df_flow$delta_ltfu_pp[df_flow$masking == "Open-Label" & df_flow$has_ltf
 bl_lt <- df_flow$delta_ltfu_pp[df_flow$masking == "Double/Multi-Blind" & df_flow$has_ltfu]
 lt_mw <- wilcox.test(ol_lt, bl_lt, exact = FALSE, correct = TRUE)
 
-# Tipping point R uniroot verification across all 12 trials
+# Tipping point R uniroot verification across all 12 trials + variance factor grid c in {0, 0.25, 0.5, 1.0} + KN394 HBV+
 tp_r <- lapply(seq_len(nrow(df_tp)), function(i) {
   r <- df_tp[i, ]
   list(
     trial = r$trial,
     bound_status = r$bound_status,
     f_primary_pct = r$f_primary_pct,
-    lambda_star_primary = tipping_point_r(r$surr_hr, r$surr_se, r$f_primary_pct),
-    lambda_star_half = tipping_point_r(r$surr_hr, r$surr_se, 0.5 * r$f_primary_pct),
-    lambda_star_delta_ae_bound = tipping_point_r(r$surr_hr, r$surr_se, r$f_delta_ae_bound_pct),
-    lambda_star_unbounded_pae = tipping_point_r(r$surr_hr, r$surr_se, r$p_ae_e_pct)
+    lambda_star_primary = tipping_point_r(r$surr_hr, r$surr_se, r$f_primary_pct, 0.25),
+    lambda_star_c0p00 = tipping_point_r(r$surr_hr, r$surr_se, r$f_primary_pct, 0.00),
+    lambda_star_c0p50 = tipping_point_r(r$surr_hr, r$surr_se, r$f_primary_pct, 0.50),
+    lambda_star_c1p00 = tipping_point_r(r$surr_hr, r$surr_se, r$f_primary_pct, 1.00),
+    lambda_star_half = tipping_point_r(r$surr_hr, r$surr_se, 0.5 * r$f_primary_pct, 0.25),
+    lambda_star_delta_ae_bound = tipping_point_r(r$surr_hr, r$surr_se, r$f_delta_ae_bound_pct, 0.25),
+    lambda_star_unbounded_pae = tipping_point_r(r$surr_hr, r$surr_se, r$p_ae_e_pct, 0.25)
   )
 })
+kn394_row <- df_tp[df_tp$trial == "KEYNOTE-394", ]
+dc_kn394_hbv_pct <- 100.0 * (47.0 / 236.0 - 16.0 / 124.0)
+kn394_hbv_lam_itt <- tipping_point_r(kn394_row$surr_hr, kn394_row$surr_se, dc_kn394_hbv_pct, 0.25)
 
 # Piecewise NPH exact verification (CheckMate 9DW + HIMALAYA)
 seg_int <- function(s0, lam, dt) s0 * (1.0 - exp(-lam * dt)) / lam
@@ -359,8 +478,11 @@ etio_r <- list(
   )
 )
 
-# ESMO-MCBS Fisher exact (3/10 vs 186/387)
+# ESMO-MCBS Fisher exact (3/10 vs 186/387) & exact calendar regulatory lags
 scb_ft <- fisher.test(matrix(c(3, 7, 186, 201), nrow = 2, byrow = TRUE))
+df_lags$is_contemporary_7 <- to_bool(df_lags$is_contemporary_7)
+lag_days_7 <- as.numeric(as.Date(df_lags$ema_date[df_lags$is_contemporary_7]) - as.Date(df_lags$fda_date[df_lags$is_contemporary_7]))
+lag_days_8 <- as.numeric(as.Date(df_lags$ema_date) - as.Date(df_lags$fda_date))
 
 out_r <- list(
   engine = R.version.string,
@@ -368,16 +490,23 @@ out_r <- list(
   rho_sensitivity = rho_sens_r,
   tki_vs_io_surr_pos = contrast_pos_r,
   tki_vs_io_all = contrast_all_r,
+  metareg_advanced = metareg_adv_r,
+  superiority_only_k17 = sup17_r,
+  external_validation_9 = ext_val9_r,
   cosmic312_pub098_sensitivity = cosmic98_r,
   mrecist_pfs = mrec_pfs_r,
   mrecist_orr = mrec_orr_r,
   mrecist_orr_sens = mrec_orr_sens_r,
+  mrecist_orr_ctl = mrec_orr_ctl_r,
+  mrecist_orr_rrr = mrec_orr_rrr_r,
+  mrecist_orr_rho_max = list(exp = as.numeric(rho_max_e), ctl = as.numeric(rho_max_c)),
   flow = list(
     wd_ol_median = median(ol_wd), wd_bl_median = median(bl_wd),
     wd_mw_asymp_p = wd_mw$p.value, wd_mw_exact_p = wd_mw_uncorr$p.value, wd_welch_p = wd_wt$p.value,
     wd_fisher_p = wd_ft$p.value, ae_mw_exact_p = ae_mw$p.value, ltfu_mw_p = lt_mw$p.value
   ),
   tipping_point = tp_r,
+  kn394_hbv_lam_itt = kn394_hbv_lam_itt,
   nph = list(
     checkmate_9dw = list(s_exp_6m_pct = s_e_6 * 100.0, s_ctrl_6m_pct = s_c_6 * 100.0,
                          deficit_6m_pp = (s_e_6 - s_c_6) * 100.0, t_cross_months = t_cross,
@@ -385,9 +514,11 @@ out_r <- list(
     himalaya_stride = him_r
   ),
   etiology = etio_r,
-  esmo_scb_fisher_p = scb_ft$p.value
+  esmo_scb_fisher_p = scb_ft$p.value,
+  reg_lag_median_7 = median(lag_days_7),
+  reg_lag_median_8 = median(lag_days_8)
 )
 
 # CRITICAL: digits = NA preserves full IEEE-754 double precision!
-write_json(out_r, file.path(res_dir, "v32_r453_raw.json"), digits = NA, na = "null", auto_unbox = TRUE, pretty = TRUE)
-cat("=== R 4.5.3 INDEPENDENT VERIFICATION WRITTEN TO v32_r453_raw.json (digits = NA) ===\n")
+write_json(out_r, file.path(res_dir, "r453_independent_verify.json"), digits = NA, na = "null", auto_unbox = TRUE, pretty = TRUE)
+cat("=== R 4.5.3 INDEPENDENT VERIFICATION WRITTEN TO r453_independent_verify.json (digits = NA) ===\n")

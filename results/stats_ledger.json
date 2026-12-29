@@ -1,9 +1,9 @@
 {
   "cross_verification": {
-    "total_checks": 524,
-    "passed": 524,
+    "total_checks": 800,
+    "passed": 800,
     "failed": 0,
-    "max_abs_diff": 4.945946763257325e-09,
+    "max_abs_diff": 7.071313645745647e-09,
     "zero_nan_verified": true,
     "python_engine": "Python 3.10.20 (scipy 1.15.2, statsmodels 0.14.6)",
     "r_engine": "R version 4.5.3 (2026-03-11)"
@@ -71,7 +71,7 @@
         "f_primary_pct": "3.00",
         "lambda_star_primary": "9.94",
         "lambda_star_half": "17.20",
-        "lambda_star_delta_ae_bound": "9.94",
+        "lambda_star_delta_ae_bound": null,
         "lambda_star_unbounded_pae": "2.52",
         "tips_lam_2p5": false
       },
@@ -166,9 +166,9 @@
         "c_c_pct": null,
         "delta_c_rad_pct": null,
         "p_ae_e_pct": "18.6",
-        "f_primary_pct": "8.90",
+        "f_primary_pct": "8.94",
         "lambda_star_primary": "2.15",
-        "lambda_star_half": "3.24",
+        "lambda_star_half": "3.23",
         "lambda_star_delta_ae_bound": "2.15",
         "lambda_star_unbounded_pae": "1.56",
         "tips_lam_2p5": true
@@ -180,10 +180,10 @@
         "c_c_pct": null,
         "delta_c_rad_pct": null,
         "p_ae_e_pct": "12.7",
-        "f_primary_pct": "4.90",
-        "lambda_star_primary": "2.78",
-        "lambda_star_half": "4.42",
-        "lambda_star_delta_ae_bound": "2.78",
+        "f_primary_pct": "4.87",
+        "lambda_star_primary": "2.79",
+        "lambda_star_half": "4.44",
+        "lambda_star_delta_ae_bound": "2.79",
         "lambda_star_unbounded_pae": "1.71",
         "tips_lam_2p5": false
       }

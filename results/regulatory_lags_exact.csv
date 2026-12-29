@@ -1,0 +1,9 @@
+trial,regimen,fda_date,ema_date,lag_days,ema_source,is_contemporary_7
+RESORCE,Regorafenib (2L),2017-04-27,2017-08-07,102,EC Decision C(2017) 5649 (II/0020),True
+REFLECT,Lenvatinib (1L),2018-08-15,2018-08-20,5,"EC Decision Aug 20, 2018 (publicized Aug 23)",True
+CELESTIAL,Cabozantinib (2L),2019-01-14,2018-11-12,-63,EC Decision C(2018) 7608,True
+REACH-2,Ramucirumab (2L AFP>=400),2019-05-10,2019-08-01,83,EC Decision C(2019) 5955,True
+IMbrave150,Atezolizumab + Bevacizumab (1L),2020-05-29,2020-10-27,151,EC Decision C(2020) 7551 (II/0039),True
+HIMALAYA,Durvalumab + Tremelimumab (1L STRIDE),2022-10-21,2023-02-20,122,EC MA Imjudo (verbatim EPAR 20/02/2023),True
+CheckMate 9DW,Nivolumab + Ipilimumab (1L),2025-04-11,2025-03-07,-35,"EC Decision Mar 7, 2025",True
+SHARP,Sorafenib (1L),2007-11-16,2007-10-31,-16,"EC Decision Oct 31, 2007 (EU/1/06/342)",False

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Stage 1 Deterministic Quantitative Analysis Pipeline — Article 13 (H02)
+Stage 1 Deterministic Quantitative Analysis Pipeline — Phase III HCC Surrogate Audit
 =======================================================================
 Executes ALL 3 core modules purely from frozen public data in _WORK/01_raw_data/:
   - Module 1: Setting-specific surrogate-to-OS divergence (4 HCC settings: Adjuvant,
@@ -852,7 +852,7 @@ def extract_registry_paired_hr(s):
 # MAIN PIPELINE
 # ==============================================================================
 def main():
-    print("=== Article 13 (H02) Complete Quantitative Meta-Epidemiology Pipeline ===")
+    print("=== Phase III HCC Surrogate Audit: Quantitative Meta-Epidemiology Pipeline ===")
     manifest = refresh_manifest()
     print(f"Manifest refreshed: {manifest['file_count']} raw files ({manifest['total_mb']:.3f} MB)")
 

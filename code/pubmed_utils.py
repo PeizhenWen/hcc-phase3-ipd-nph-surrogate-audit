@@ -1,4 +1,4 @@
-"""Shared PubMed abstract loader for Article 13 (reads frozen XML in 01_raw_data/literature)."""
+"""Shared PubMed abstract loader (reads frozen XML in 01_raw_data/literature)."""
 import gzip
 import re
 import xml.etree.ElementTree as ET

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Article 13 - fetch verifiable etiology-subgroup (viral vs non-viral) HRs for ICI-based HCC phase III RCTs.
+"""Fetch verifiable etiology-subgroup (viral vs non-viral) HRs for ICI-based HCC Phase III RCTs.
 
 Public sources only:
   * Europe PMC REST (core metadata + open-access fullTextXML)

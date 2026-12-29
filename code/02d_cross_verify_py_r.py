@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Article 13 (A13) — Python 3.10 vs R 4.5.3 Machine-Precision Cross-Verification
+Phase III HCC Surrogate & Censoring Audit — Python 3.10 vs R 4.5.3 Cross-Verification
 & Single-Step Decimal ROUND_HALF_UP Stats Ledger Generator
 ==============================================================================
-Compares every overlapping statistic between v32_python_raw.json and
-v32_r453_raw.json at full double precision (tolerance < 1e-6), checks ZERO NaN/Inf,
-and emits v32_stats_ledger.json with exact single-step Decimal ROUND_HALF_UP values.
+Compares every overlapping statistic between python_fullprec_raw.json and
+r453_independent_verify.json at full double precision (tolerance < 1e-6), checks ZERO NaN/Inf,
+and emits stats_ledger.json with exact single-step Decimal ROUND_HALF_UP values.
 """
 from __future__ import annotations
 
@@ -14,8 +14,15 @@ import math
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-RES = ROOT / "_WORK" / "03_results"
+import sys
+_REPO_RES = Path(__file__).resolve().parents[1] / "results"
+if len(sys.argv) >= 2:
+    RES = Path(sys.argv[1]).resolve()
+elif _REPO_RES.is_dir():
+    RES = _REPO_RES
+else:
+    ROOT = Path(__file__).resolve().parents[2]
+    RES = ROOT / "_WORK" / "03_results"
 
 
 def d_rhu(val: float | None, nd: int) -> str | None:
@@ -42,8 +49,8 @@ def check_no_nan(obj, path="root"):
 
 
 def main():
-    py = json.loads((RES / "v32_python_raw.json").read_text(encoding="utf-8"))
-    r4 = json.loads((RES / "v32_r453_raw.json").read_text(encoding="utf-8"))
+    py = json.loads((RES / "python_fullprec_raw.json").read_text(encoding="utf-8"))
+    r4 = json.loads((RES / "r453_independent_verify.json").read_text(encoding="utf-8"))
 
     bad_py = check_no_nan(py, "python")
     bad_r4 = check_no_nan(r4, "r453")
@@ -99,15 +106,44 @@ def main():
     for f in ("beta", "weighted_r2", "predictive_q2_loo", "beta_eiv", "ste_hr"):
         cmp(f"M1.cosmic98.ivw.{f}", p_c98["surrogacy_ivw"][f], r_c98["surrogacy_ivw"][f], tol=1e-3 if f == "ste_hr" else 1e-5)
 
-    # 4. mRECIST PFS (rho 0.70/0.85/0.90) & ORR (+ paired correlation sensitivities)
+    # 3c. Formal REML-HK Meta-Regression (15 advanced & 10 Surr+ advanced)
+    for grp_mr in ("all_15_advanced", "surr_pos_10_advanced"):
+        for mod_mr in ("unadjusted_antiangio", "line_adjusted_antiangio", "mech3_line_adjusted"):
+            pmr = py["module1"]["metareg_advanced"][grp_mr][mod_mr]
+            rmr = r4["metareg_advanced"][grp_mr][mod_mr]
+            cmp(f"M1.mr.{grp_mr}.{mod_mr}.tau2", pmr["tau2_reml"], rmr["tau2_reml"], tol=1e-5)
+            for ck, pv in pmr["coefs"].items():
+                rv = rmr["coefs"][ck]
+                for f in ("ratio", "ci_lo_hk", "ci_hi_hk", "p_hk", "p_mkh"):
+                    cmp(f"M1.mr.{grp_mr}.{mod_mr}.{ck}.{f}", pv[f], rv[f], tol=1e-5)
+
+    # 3d. Superiority-only (k=17) & External test calibration (k=9 / k=8)
+    p_s17, r_s17 = py["module1"]["superiority_only_k17"], r4["superiority_only_k17"]
+    for subk in ("pooled_rhr_all", "pooled_rhr_surr_pos"):
+        for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk"):
+            cmp(f"M1.sup17.{subk}.{f}", p_s17[subk][f], r_s17[subk][f], tol=1e-5)
+    for f in ("beta", "weighted_r2", "predictive_q2_loo", "beta_eiv", "ste_hr"):
+        cmp(f"M1.sup17.ivw.{f}", p_s17["surrogacy_ivw"][f], r_s17["surrogacy_ivw"][f], tol=1e-3 if f == "ste_hr" else 1e-5)
+    for ek in ("all_9_registry_native", "excl_cik_8_registry_native"):
+        for f in ("q2_external", "weighted_rmse_loghr", "weighted_mae_loghr"):
+            cmp(f"M1.ext9.{ek}.{f}", py["module1"]["external_validation_9"][ek][f], r4["external_validation_9"][ek][f], tol=1e-6)
+
+    # 4. mRECIST PFS (rho 0.70/0.85/0.90) & ORR (Frechet-Hoeffding bounded sensitivities, control-arm, between-arm RRR)
     for rk in ("rho_0p70", "rho_0p85", "rho_0p90"):
         for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk", "ci_lo_mkh", "ci_hi_mkh"):
             cmp(f"M1.mrecist_pfs.{rk}.{f}", py["module1"]["mrecist_pfs"]["pooled"][rk][f], r4["mrecist_pfs"][rk][f], tol=1e-5)
-    for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk"):
+    for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk", "ci_lo_mkh", "ci_hi_mkh", "p_mkh"):
         cmp(f"M1.mrecist_orr.{f}", py["module1"]["mrecist_orr"]["pooled"][f], r4["mrecist_orr"][f], tol=1e-5)
-    for sk in ("paired_rho_0p50", "paired_rho_0p70", "nested_maximal"):
-        for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk"):
+    for idx_o, tr_o in enumerate(py["module1"]["mrecist_orr"]["trials"]):
+        cmp(f"M1.mrecist_orr.{tr_o['trial']}.rho_max_exp", tr_o["rho_max_exp"], r4["mrecist_orr_rho_max"]["exp"][idx_o], tol=1e-9)
+        cmp(f"M1.mrecist_orr.{tr_o['trial']}.rho_max_ctl", tr_o["rho_max_ctl"], r4["mrecist_orr_rho_max"]["ctl"][idx_o], tol=1e-9)
+    for sk in ("truncated_rho_0p30", "truncated_rho_0p50", "kappa_0p50", "kappa_0p70", "kappa_1p00_nested"):
+        for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk", "p_mkh"):
             cmp(f"M1.mrecist_orr_sens.{sk}.{f}", py["module1"]["mrecist_orr"]["pooled_sensitivities"][sk][f], r4["mrecist_orr_sens"][sk][f], tol=1e-5)
+    for sk in ("independent", "nested_maximal"):
+        for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk"):
+            cmp(f"M1.mrecist_orr_ctl.{sk}.{f}", py["module1"]["mrecist_orr"]["pooled_control"][sk][f], r4["mrecist_orr_ctl"][sk][f], tol=1e-5)
+            cmp(f"M1.mrecist_orr_rrr.{sk}.{f}", py["module1"]["mrecist_orr"]["pooled_between_arm_rrr"][sk][f], r4["mrecist_orr_rrr"][sk][f], tol=1e-5)
 
     # 5. Participant flow
     cmp("M2.flow.wd_ol_median", py["module2"]["flow"]["wd_ol_median"], r4["flow"]["wd_ol_median"], tol=1e-9)
@@ -119,11 +155,15 @@ def main():
     cmp("M2.flow.ae_mw_p", py["module2"]["flow"]["ae_mw_p"], r4["flow"]["ae_mw_exact_p"], tol=1e-9)
     cmp("M2.flow.ltfu_mw_p", py["module2"]["flow"]["ltfu_mw_p"], r4["flow"]["ltfu_mw_p"], tol=1e-9)
 
-    # 6. All 12 Tipping-Point Stress Bounds (primary, half, delta_ae, unbounded_pae)
+    # 6. All 12 Tipping-Point Stress Scenarios (primary, c-grid {0, 0.5, 1.0}, half, delta_ae, unbounded_pae) + KN394 HBV+
     for pt, rt in zip(py["module2"]["tipping_point_v32"]["trials"], r4["tipping_point"]):
         assert pt["trial"] == rt["trial"]
-        for f in ("f_primary_pct", "lambda_star_primary", "lambda_star_half", "lambda_star_delta_ae_bound", "lambda_star_unbounded_pae"):
+        for f in ("f_primary_pct", "lambda_star_primary", "lambda_star_c0p00", "lambda_star_c0p50", "lambda_star_c1p00",
+                  "lambda_star_half", "lambda_star_delta_ae_bound", "lambda_star_unbounded_pae"):
             cmp(f"M2.tp.{pt['trial']}.{f}", pt[f], rt[f], tol=1e-6)
+    cmp("M2.tp.kn394_hbv_lam_itt",
+        py["module2"]["tipping_point_v32"]["summary"]["keynote394_hbv_censoring_sensitivity"]["itt_hr_074_at_hbv_delta_c"]["lambda_star"],
+        r4["kn394_hbv_lam_itt"], tol=1e-6)
 
     # 7. NPH CheckMate 9DW + HIMALAYA
     cm_p, cm_r = py["module2"]["nph"]["checkmate_9dw"], r4["nph"]["checkmate_9dw"]
@@ -138,15 +178,17 @@ def main():
         cmp(f"M2.himalaya.{tk}.interval_hr", iv["interval_hr"], hr_r["interval_hr"], tol=1e-9)
         cmp(f"M2.himalaya.{tk}.delta_rmst", iv["cum_delta_rmst"], hr_r["delta_rmst"], tol=1e-9)
 
-    # 8. Etiology REML-HK
+    # 8. Etiology REML-HK + mKH
     for grp, sub_d in py["module2"]["etiology"].items():
         for k2, p_m in sub_d.items():
             r_m = r4["etiology"][grp][k2]
-            for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk", "dl_est", "dl_p"):
+            for f in ("est", "ci_lo_hk", "ci_hi_hk", "p_hk", "ci_lo_mkh", "ci_hi_mkh", "p_mkh", "dl_est", "dl_p"):
                 cmp(f"M2.etio.{grp}.{k2}.{f}", p_m[f], r_m[f], tol=1e-5)
 
-    # 9. ESMO-MCBS Fisher exact
+    # 9. ESMO-MCBS Fisher exact & exact calendar regulatory lags
     cmp("M3.esmo_scb_fisher_p", py["module3_regulatory"]["scb_fisher_p"], r4["esmo_scb_fisher_p"], tol=1e-9)
+    cmp("M3.reg_lag_median_7", py["module3_regulatory"]["median_lag_days"], r4["reg_lag_median_7"], tol=1e-9)
+    cmp("M3.reg_lag_median_8", py["module3_regulatory"]["median_lag_days_all8"], r4["reg_lag_median_8"], tol=1e-9)
 
     n_total = len(checks)
     n_pass = sum(1 for c in checks if c["pass"])
@@ -188,8 +230,8 @@ def main():
             ],
         },
     }
-    (RES / "v32_stats_ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False), encoding="utf-8")
-    print("=== v32_stats_ledger.json WRITTEN SUCCESSFULLY ===")
+    (RES / "stats_ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False), encoding="utf-8")
+    print("=== stats_ledger.json WRITTEN SUCCESSFULLY ===")
 
 
 if __name__ == "__main__":
