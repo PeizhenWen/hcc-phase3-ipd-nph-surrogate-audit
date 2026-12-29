@@ -1,4 +1,4 @@
-# Radiographic Endpoints Poorly Predict Survival Across Phase III Hepatocellular Carcinoma Trials: A Registry and Regulatory Audit
+# Radiographic Endpoints Poorly Predict Treatment Effects on Overall Survival in Phase III Hepatocellular Carcinoma Trials
 
 > **Important Scope & Naming Clarification (`-ipd-` Legacy Slug):** The token `-ipd-` in this repository's legacy URL slug (`hcc-phase3-ipd-nph-surrogate-audit`) reflects an early project naming convention retained solely to preserve link permanence. **This study uses zero individual-patient data (IPD) and zero graphical Kaplan–Meier curve digitization.** All analyses rely strictly on publicly accessible aggregate trial-level registry records (ClinicalTrials.gov API v2), US FDA Drugs@FDA / openFDA labels, EU EMA EPAR dossiers, ESMO-MCBS v2.0 scorecards, and peer-reviewed publications.
 
